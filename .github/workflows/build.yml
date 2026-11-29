@@ -21,7 +21,7 @@ jobs:
         with: { node-version: 20, cache: npm }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb zip unzip >/dev/null
       - run: npm ci --no-audit --no-fund
-      - name: npm test (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, lag, flow, What's new)
+      - name: npm test (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, 1.1 gestures and helper, lag, flow, What's new)
         run: npm test
 
   mac:
@@ -44,8 +44,20 @@ jobs:
           bash native/build.sh
           native/bin/ypd-dock --selftest | tee helper-selftest.json
           grep -q '"ok":true' helper-selftest.json || { echo "::error::ypd-dock selftest failed"; exit 1; }
-          node -e "const a=require('./native/bin/ypd-dockwin.node'); if (typeof a.makeDock!=='function' || a.makeDock(Buffer.alloc(2))!==false) process.exit(1); console.log('dock add-on loads and refuses a bad handle')"
+          node -e "const a=require('./native/bin/ypd-dockwin.node'); if (typeof a.makeDock!=='function' || a.makeDock(Buffer.alloc(2))!==false) process.exit(1); if (typeof a.catchesPointer!=='function' || a.catchesPointer(Buffer.alloc(2))!==null) process.exit(2); console.log('dock add-on loads, refuses a bad handle, and has catchesPointer')"
           printf '{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-run.json; grep -q '"ev":"ready"' helper-run.json && grep -q '"ev":"fullscreen"' helper-run.json || { echo "::error::ypd-dock did not answer"; exit 1; }
+      - name: The 1.1 helper parts run (Spaces, switching, file-drag zones)
+        run: |
+          set -e
+          # the self test's built-in checks (drop-zone hit test, Spaces parsing, arrow steps, shortcut flags) must all pass
+          node -e "const o=JSON.parse(require('fs').readFileSync('helper-selftest.json','utf8').trim().split('\n').pop()); console.log('protocol', o.protocol, 'checks', JSON.stringify(o.checks), 'spaces', JSON.stringify(o.spaces)); if (o.protocol<3) process.exit(1); if (!o.checks || Object.values(o.checks).some(v=>v!==true)) process.exit(2); if (!o.spaces || o.spaces.api!==true) { console.log('::warning::the Spaces API was not found on this macOS: the desktops strip will hide'); }"
+          # protocol 3 commands: a Spaces report (readable or not, it must answer), a switch request, and drop zones
+          printf '{"cmd":"spaces"}\n{"cmd":"spacego","id":-5}\n{"cmd":"dropzones","rects":[{"id":7,"x":0,"y":800,"w":900,"h":120}]}\n{"cmd":"dropzones","rects":[]}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v11.json
+          grep -q '"ev":"spaces"' helper-v11.json || { echo "::error::ypd-dock did not report Spaces"; exit 1; }
+          grep -q '"ev":"spacego"' helper-v11.json || { echo "::error::ypd-dock did not answer a Space switch"; exit 1; }
+          grep -q '"protocol":3' helper-v11.json || { echo "::error::ypd-dock is not protocol 3"; exit 1; }
+          grep -q '"ev":"fullscreen"' helper-v11.json || { echo "::error::ypd-dock stopped answering after the drop zones"; exit 1; }
+          grep '"ev":"spaces"' helper-v11.json | grep -q '"ok":true' && echo "Spaces are readable on this runner" || echo "Spaces not readable on this runner (the strip hides; that is the designed fallback)
       - name: The helper restores Apple's Dock when its parent dies
         run: |
           set -e
@@ -100,8 +112,10 @@ jobs:
             npx --yes @electron/asar list "$APP/Contents/Resources/app.asar" | grep -q "/$f$" && echo "bundled $f" || { echo "::error::$f missing from the app"; exit 1; }; done
           MNT=$(mktemp -d); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" dist/YourperDock-mac-arm64.dmg
           codesign --verify --deep --strict "$MNT/YourperDock.app" && test -L "$MNT/Applications" && echo "dmg holds a valid app and the Applications shortcut"; hdiutil detach -quiet "$MNT"
-          # 1. the self test, from the packaged app
+          # 1. the self test, from the packaged app (1.1: includes a file drag over the dock making the click-through window
+          #    catch the pointer, read back from NSWindow.ignoresMouseEvents by the add-on, and the helper on protocol 3)
           YPD_SELFTEST=1 "$APP/Contents/MacOS/YourperDock" | tee selftest.txt; grep -q "SELFTEST PASS" selftest.txt || { echo "::error::self test failed"; cat $L/yourperdock.log; exit 1; }
+          grep -q "PASS a file drag over the dock makes its window catch the pointer" selftest.txt || { echo "::error::the file-drag check did not run"; exit 1; }
           # 2. install, hide Apple's Dock, launch, update itself (swap and relaunch), stay up
           BEFORE=$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset); echo "Apple's Dock autohide-delay before: $BEFORE"
           rm -rf /Applications/YourperDock.app "$L"; ditto "$APP" /Applications/YourperDock.app

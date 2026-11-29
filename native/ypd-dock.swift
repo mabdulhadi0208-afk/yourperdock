@@ -17,19 +17,33 @@
 //      {"cmd":"toggle","pid":123}                       hide the app if it is in front, else bring it forward
 //      {"cmd":"cycle","pid":123,"dir":1}                raise the app's next (or previous) window
 //      {"cmd":"newwin","pid":123}                       bring the app forward and press Command N (Accessibility)
-// Out: {"ev":"ready","ax":true,"protocol":2,"fps":120}
+//      {"cmd":"spaces","on":true}                       1.1: report the desktops now, and (on) whenever the Space changes
+//      {"cmd":"spacego","id":42}                        1.1: switch to that Space with the Mission Control shortcuts
+//      {"cmd":"dropzones","rects":[{"id":1,"x":0,"y":900,"w":800,"h":180}]}
+//                                                       1.1: where the docks are, for file drags (an empty list stops watching)
+// Out: {"ev":"ready","ax":true,"protocol":3,"fps":120,"spaces":true}
 //      {"ev":"fullscreen","on":true}  {"ev":"apps","why":"launch"}  {"ev":"guarded","n":10}  {"ev":"ax","on":false}
+//      {"ev":"spaces","ok":true,"displays":[{"display":"Main","spaces":[{"id":4,"n":1,"full":false,"current":true}]}],"switch":"number"}
+//      {"ev":"spacego","ok":false,"why":"ax"}       {"ev":"filedrag","id":1}  ({"id":null} when it leaves or ends)
 //
-// Idle cost: none. No timers and no display links; only Accessibility observers and workspace notifications.
+// Why file drags need the helper: the dock window lets the pointer through to the apps behind it except while the pointer
+// is over the dock, and Electron only learns that from forwarded mouse moves. During a drag from Finder macOS sends no
+// mouse moves to the dock at all, so the window would never start catching the drop. The helper watches the system's
+// drags (a global mouse monitor, which needs no permission), and while a drag carrying files is over a dock it says so;
+// YourperDock then lets that dock window catch the pointer, so the drop lands on the icon under it.
+//
+// Idle cost: none. No timers and no display links; only Accessibility observers, workspace notifications, and (while a
+// dock exists) a mouse monitor that wakes only while a mouse button is held and dragged.
 // "fps" is the main screen's maximumFramesPerSecond, for Settings; nothing here is paced by it.
 //
-// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":2,"fps":N} and exit 0
+// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":3,"fps":N,"spaces":{...},"checks":{...}}
+//      and exit 0 when every built-in check passes (exit 1 otherwise)
 import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
 
-let PROTOCOL = 2
+let PROTOCOL = 3
 func emit(_ obj: [String: Any]) {
     guard JSONSerialization.isValidJSONObject(obj), let d = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
     var bytes = [UInt8](d); bytes.append(10)
@@ -237,6 +251,171 @@ func screenFps() -> Int {
     return 60
 }
 
+
+// MARK: - Spaces (1.1)
+
+// macOS has no public API that lists the desktops. Every dock and window manager uses the same CoreGraphics Services
+// call (CGSCopyManagedDisplaySpaces). It is looked up at run time, so if a future macOS drops it the strip just hides.
+typealias CGSMainConnFn = @convention(c) () -> Int32
+typealias CGSCopySpacesFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
+func lookup<T>(_ name: String, _: T.Type) -> T? {
+    guard let h = dlopen(nil, RTLD_NOW), let p = dlsym(h, name) else { return nil }
+    return unsafeBitCast(p, to: T.self)
+}
+let cgsMain = lookup("CGSMainConnectionID", CGSMainConnFn.self) ?? lookup("_CGSDefaultConnection", CGSMainConnFn.self)
+let cgsCopySpaces = lookup("CGSCopyManagedDisplaySpaces", CGSCopySpacesFn.self)
+var spacesOn = false
+
+struct SpaceInfo { var id: Int; var full: Bool; var current: Bool }
+// one display's spaces, from the dictionaries CGSCopyManagedDisplaySpaces returns (pure, so the self test can check it)
+func parseSpaces(_ d: [String: Any]) -> [SpaceInfo] {
+    let cur = ((d["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? NSNumber)?.intValue ?? -1
+    return ((d["Spaces"] as? [[String: Any]]) ?? []).map { (s: [String: Any]) -> SpaceInfo in
+        let id = (s["ManagedSpaceID"] as? NSNumber)?.intValue ?? 0
+        let type = (s["type"] as? NSNumber)?.intValue ?? 0           // 0 a desktop, 4 a fullscreen app
+        return SpaceInfo(id: id, full: type == 4, current: id == cur)
+    }
+}
+func rawSpaces() -> [[String: Any]]? {
+    guard let conn = cgsMain, let copy = cgsCopySpaces, let arr = copy(conn())?.takeRetainedValue() as? [[String: Any]] else { return nil }
+    return arr
+}
+func spacesReport() -> [String: Any] {
+    guard let arr = rawSpaces(), !arr.isEmpty else { return ["ev": "spaces", "ok": false, "why": "unreadable"] }
+    var displays: [[String: Any]] = []
+    for d in arr {
+        var n = 0
+        let list: [[String: Any]] = parseSpaces(d).map { (s: SpaceInfo) -> [String: Any] in
+            if !s.full { n += 1 }
+            return ["id": s.id, "n": s.full ? 0 : n, "full": s.full, "current": s.current]
+        }
+        if !list.isEmpty { displays.append(["display": (d["Display Identifier"] as? String) ?? "", "spaces": list]) }
+    }
+    return ["ev": "spaces", "ok": !displays.isEmpty, "displays": displays, "switch": switchMode()]
+}
+
+// The Mission Control shortcuts (System Settings, Keyboard, Keyboard Shortcuts, Mission Control): 118 to 126 are
+// "Switch to Desktop 1 to 9" (off unless the owner turned them on), 79 and 81 "Move left / right a space" (on by default,
+// Control Left and Control Right). Their keys are read from com.apple.symbolichotkeys, so a rebound shortcut still works.
+struct Hotkey { var key: CGKeyCode; var flags: CGEventFlags }
+func hotkeyFlags(_ m: UInt64) -> CGEventFlags {
+    var f: CGEventFlags = []
+    if m & (1 << 17) != 0 { f.insert(.maskShift) }
+    if m & (1 << 18) != 0 { f.insert(.maskControl) }
+    if m & (1 << 19) != 0 { f.insert(.maskAlternate) }
+    if m & (1 << 20) != 0 { f.insert(.maskCommand) }
+    if m & (1 << 23) != 0 { f.insert(.maskSecondaryFn) }
+    return f
+}
+func hotkey(_ id: Int) -> Hotkey? {
+    let all = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+    let e = all?[String(id)] as? [String: Any]
+    if e == nil {   // never changed: macOS's own defaults
+        if id == 79 { return Hotkey(key: 123, flags: [.maskControl, .maskSecondaryFn]) }
+        if id == 81 { return Hotkey(key: 124, flags: [.maskControl, .maskSecondaryFn]) }
+        return nil
+    }
+    guard (e?["enabled"] as? NSNumber)?.boolValue == true, let v = e?["value"] as? [String: Any],
+          let p = v["parameters"] as? [NSNumber], p.count >= 3 else { return nil }
+    let code = p[1].intValue
+    guard code >= 0, code < 0xFFFF else { return nil }
+    return Hotkey(key: CGKeyCode(code), flags: hotkeyFlags(p[2].uint64Value))
+}
+func switchMode() -> String {
+    if !AXIsProcessTrusted() { return "ax" }
+    if hotkey(118) != nil { return "number" }
+    if hotkey(79) != nil && hotkey(81) != nil { return "arrows" }
+    return "none"
+}
+func press(_ k: Hotkey) {
+    let src = CGEventSource(stateID: .hidSystemState)
+    let down = CGEvent(keyboardEventSource: src, virtualKey: k.key, keyDown: true), up = CGEvent(keyboardEventSource: src, virtualKey: k.key, keyDown: false)
+    down?.flags = k.flags; up?.flags = k.flags
+    down?.post(tap: .cghidEventTap); up?.post(tap: .cghidEventTap)
+}
+// how many arrow presses from one space to another on the same display (fullscreen apps count, they sit in the row too)
+func arrowSteps(_ list: [SpaceInfo], to id: Int) -> Int? {
+    guard let a = list.firstIndex(where: { $0.current }), let b = list.firstIndex(where: { $0.id == id }) else { return nil }
+    return b - a
+}
+func goSpace(_ id: Int) {
+    guard AXIsProcessTrusted() else { emit(["ev": "spacego", "ok": false, "why": "ax"]); return }
+    guard let arr = rawSpaces() else { emit(["ev": "spacego", "ok": false, "why": "unreadable"]); return }
+    for d in arr {
+        let list = parseSpaces(d)
+        guard let target = list.first(where: { $0.id == id }) else { continue }
+        if target.current { emit(["ev": "spacego", "ok": true, "how": "here"]); return }
+        let desktops = list.filter { !$0.full }
+        if !target.full, let n = desktops.firstIndex(where: { $0.id == id }), n < 9, let k = hotkey(118 + n) {
+            press(k); emit(["ev": "spacego", "ok": true, "how": "number"]); return
+        }
+        if let steps = arrowSteps(list, to: id), steps != 0, let k = hotkey(steps > 0 ? 81 : 79) {
+            for i in 0..<min(abs(steps), 16) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i)) { press(k) } }
+            emit(["ev": "spacego", "ok": true, "how": "arrows", "steps": steps]); return
+        }
+        emit(["ev": "spacego", "ok": false, "why": "shortcut"]); return
+    }
+    emit(["ev": "spacego", "ok": false, "why": "gone"])
+}
+
+// MARK: - file drags over the dock (1.1)
+
+var dropRects: [(id: Int, r: CGRect)] = []
+var dragMonitor: Any? = nil
+var dragPb = -1, dragIsFiles = false, dragOver: Int? = nil, dragChecked = false
+// the dock under a point (global top-left coordinates, like Electron's), or nil (pure, checked by the self test)
+func hitDrop(_ p: CGPoint, _ rects: [(id: Int, r: CGRect)]) -> Int? { rects.first(where: { $0.r.contains(p) })?.id }
+func topLeft(_ p: NSPoint) -> CGPoint {
+    let h = NSScreen.screens.first?.frame.height ?? 0
+    return CGPoint(x: p.x, y: h - p.y)
+}
+func setDragOver(_ id: Int?) {
+    if id == dragOver { return }
+    dragOver = id
+    emit(["ev": "filedrag", "id": id.map { NSNumber(value: $0) as Any } ?? (NSNull() as Any)])
+}
+func watchDrags(_ on: Bool) {
+    if on, dragMonitor == nil {
+        dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { e in
+            switch e.type {
+            case .leftMouseDown:
+                dragPb = NSPasteboard(name: .drag).changeCount; dragIsFiles = false; dragChecked = false
+            case .leftMouseDragged:
+                // a new drag writes the drag pasteboard: look once per drag whether it carries files
+                if !dragChecked {
+                    let pb = NSPasteboard(name: .drag)
+                    if pb.changeCount != dragPb {
+                        dragChecked = true
+                        dragIsFiles = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+                    }
+                }
+                if dragIsFiles { setDragOver(hitDrop(topLeft(NSEvent.mouseLocation), dropRects)) }
+            case .leftMouseUp:
+                // let the drop land before the window goes back to letting the pointer through
+                if dragOver != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if NSEvent.pressedMouseButtons & 1 == 0 { setDragOver(nil) } } }
+                dragIsFiles = false; dragChecked = false
+            default: break
+            }
+        }
+    } else if !on, let m = dragMonitor {
+        NSEvent.removeMonitor(m); dragMonitor = nil; setDragOver(nil)
+    }
+}
+
+// MARK: - self test (CI runs it on the Mac runner)
+
+func selfChecks() -> [String: Bool] {
+    var c: [String: Bool] = [:]
+    let rects: [(id: Int, r: CGRect)] = [(id: 1, r: CGRect(x: 100, y: 800, width: 600, height: 100)), (id: 2, r: CGRect(x: 2000, y: 0, width: 80, height: 900))]
+    c["dropHit"] = hitDrop(CGPoint(x: 120, y: 850), rects) == 1 && hitDrop(CGPoint(x: 2040, y: 10), rects) == 2 && hitDrop(CGPoint(x: 50, y: 850), rects) == nil
+    let sample: [String: Any] = ["Current Space": ["ManagedSpaceID": 5], "Spaces": [["ManagedSpaceID": 3, "type": 0], ["ManagedSpaceID": 9, "type": 4], ["ManagedSpaceID": 5, "type": 0]]]
+    let sp = parseSpaces(sample)
+    c["spacesParse"] = sp.count == 3 && sp[1].full && sp[2].current && !sp[0].current
+    c["arrowSteps"] = arrowSteps(sp, to: 3) == -2 && arrowSteps(sp, to: 5) == 0 && arrowSteps(sp, to: 77) == nil
+    c["hotkeyFlags"] = hotkeyFlags(262144) == [.maskControl] && hotkeyFlags(8650752) == [.maskControl, .maskSecondaryFn]
+    return c
+}
+
 // MARK: - commands
 
 func handle(_ line: String) {
@@ -262,6 +441,19 @@ func handle(_ line: String) {
         if pid > 0 { cycleWindows(pid, (o["dir"] as? NSNumber)?.intValue ?? 1) }
     case "newwin":
         if pid > 0 { newWindow(pid) }
+    case "spaces":
+        if let on = o["on"] as? Bool { spacesOn = on }
+        if spacesOn || o["on"] == nil { emit(spacesReport()) }
+    case "spacego":
+        goSpace((o["id"] as? NSNumber)?.intValue ?? -1)
+    case "dropzones":
+        dropRects = ((o["rects"] as? [[String: Any]]) ?? []).compactMap { (r: [String: Any]) -> (id: Int, r: CGRect)? in
+            guard let id = (r["id"] as? NSNumber)?.intValue else { return nil }
+            func n(_ k: String) -> CGFloat { CGFloat((r[k] as? NSNumber)?.doubleValue ?? 0) }
+            let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+            return rect.width > 0 && rect.height > 0 ? (id: id, r: rect) : nil
+        }
+        watchDrags(!dropRects.isEmpty)
     default: break
     }
 }
@@ -269,8 +461,12 @@ func handle(_ line: String) {
 // MARK: - main
 
 if CommandLine.arguments.contains("--selftest") {
-    emit(["ok": true, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps()])
-    exit(0)
+    let checks = selfChecks(), allOk = !checks.values.contains(false)
+    let sp = spacesReport()
+    let spaces: [String: Any] = ["api": cgsMain != nil && cgsCopySpaces != nil, "readable": (sp["ok"] as? Bool) ?? false,
+                                 "count": ((sp["displays"] as? [[String: Any]])?.first?["spaces"] as? [Any])?.count ?? 0, "switch": switchMode()]
+    emit(["ok": allOk, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps(), "spaces": spaces, "checks": checks])
+    exit(allOk ? 0 : 1)
 }
 
 signal(SIGPIPE, SIG_IGN)
@@ -283,7 +479,10 @@ nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: 
 nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { _ in emit(["ev": "apps", "why": "launch"]) }
 nc.addObserver(forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main) { _ in emit(["ev": "apps", "why": "hide"]) }
 nc.addObserver(forName: NSWorkspace.didUnhideApplicationNotification, object: nil, queue: .main) { _ in emit(["ev": "apps", "why": "unhide"]) }
-nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in reportFullscreenSoon() }
+nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+    reportFullscreenSoon()
+    if spacesOn { emit(spacesReport()) }
+}
 nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { n in
     if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let o = observers.removeValue(forKey: a.processIdentifier) {
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .defaultMode)
@@ -312,6 +511,10 @@ Thread {
     DispatchQueue.main.async { restoreMacDock(); exit(0) }
 }.start()
 
-emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps()])
+emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps(), "spaces": cgsMain != nil && cgsCopySpaces != nil])
 reportFullscreen(force: true)
-RunLoop.main.run()
+// 1.1: an NSApplication event loop (never shown: no Dock icon, no menu bar) instead of a bare run loop, because global
+// mouse monitors are delivered through the application's event queue. Notifications and observers run the same way.
+let nsApp = NSApplication.shared
+nsApp.setActivationPolicy(.prohibited)
+nsApp.run()

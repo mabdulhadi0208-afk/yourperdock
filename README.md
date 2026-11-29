@@ -17,14 +17,19 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
 - **Drag to arrange.** Live gaps open as you drag; drag off the dock to remove (a poof, and Undo); drop an app from Finder
   to keep it, a file on an app to open it there, or on the Trash to throw it away.
 - **Stacks.** Downloads and any folder, fanned out on a curve or as a grid, springing out of the icon while the rest of the
-  dock dims and recedes. Scroll on a stack to browse it. The Trash, with Empty Trash.
+  dock dims and recedes. Scroll on a stack to browse it. Drag a stack to reorder it or off the dock to remove it. Drop files
+  on a stack to move them into its folder (hold Option to copy), with Undo; whatever a drag is over swells and says what
+  will happen. The Trash, with Empty Trash.
+- **Desktops.** An optional strip of your Spaces with the current one marked (Settings, Widgets). Click one to go there:
+  YourperDock presses your Mission Control shortcut for it (Switch to Desktop N when it is on, else Move left or right a
+  space), which needs Accessibility. If macOS does not say which Spaces you have, the strip hides.
 - **Placement.** Bottom, left or right; the main display, one display or all of them; size and magnification sliders;
   a calm auto-hide that rises with a gentle overshoot. Optionally hides the macOS Dock while it runs, and always puts it
   back exactly as it was: on quit, on a crash or kill (the native helper holds the way back), and on the next start.
 - **Widgets.** Clock (click for a calendar), battery (click for details), volume (scroll to change) and now playing (play,
   pause, skip). They rest whenever the dock is hidden.
-- **Menus.** Right-click, or press and hold, for Open or Show, Show in Finder, Keep in Dock, Options and Quit, drawn in
-  the Maison style with the flow hover. Right-click the shelf for the dock's own menu.
+- **Menus.** Right-click, or press and hold, for Open or Show, Show in Finder, Keep in Dock, Options (with Open at Login
+  for that app) and Quit, drawn in the Maison style with the flow hover. Right-click the shelf for the dock's own menu.
 - **Keyboard.** Option Command F focuses the dock: arrows move, Return opens, Escape leaves. Option Command D shows or
   hides it. Shortcuts can be changed in Settings.
 - **Settings.** Calm sections with a sliding selection, the flow hover on every control, a live preview, Paper, Ink and
@@ -45,15 +50,18 @@ watch in `main.js` times every IPC handler and the main event loop.
 npm install
 npm start
 npm test                                                 # everything below, one summary line each
-node test/unit.js                                        # settings, springs at 60/120/240 Hz, Apple's Dock commands, parsing
+node test/unit.js                                        # settings, springs at 60/120/240 Hz, Apple's Dock commands, parsing (badges too)
 node test/macdock.js                                     # Apple's Dock restore with a fake helper, including kill -9 of the app
 node test/updater-stall.js                               # a fake GitHub that stalls, drops, trickles and dies
 xvfb-run -a npx electron test/smoke.js --no-sandbox      # the real app, plus the release gate's self test
 xvfb-run -a npx electron test/dockfeel.js --no-sandbox   # magnification work per frame, layout, menus, drag, stacks, keyboard
+xvfb-run -a npx electron test/gestures.js --no-sandbox   # 1.1: desktops strip, stack reorder and drops, Open at Login
+xvfb-run -a npx electron test/helper11.js --no-sandbox   # 1.1: Spaces, file drags and stack drops through the main process
 xvfb-run -a npx electron test/lag.js --no-sandbox        # start-up blocks, IPC times, idle CPU, frame work in the real window
 xvfb-run -a npx electron test/flow.js --no-sandbox       # the flow hover clipped and readable, light and dark
 xvfb-run -a npx electron test/whatsnew.js --no-sandbox   # What's new plays once, the intro's tutorial
-SHOTS=/some/dir xvfb-run -a npx electron test/shots.js --no-sandbox   # screenshots, light and dark
+SHOTS=/some/dir npm run shots                            # screenshots at 2x (test/shots2x.js), light and dark
+SHOTS=/some/dir npm run shots:1x                         # the same at 1x (test/shots.js)
 node scripts/icon.js                                     # the icon (needs Playwright's Chromium and Pillow)
 bash native/build.sh                                     # the native helper and window add-on (macOS)
 npx electron-builder --mac dir --arm64

@@ -67,15 +67,18 @@ let cleaned = false;
 function cleanExit(keepMacDock) { if (cleaned) return; cleaned = true; if (keepMacDock !== true) { try { macDock.restoreSync(); } catch (e) { log('restore on quit failed', e); } } else log('restarting into an update: the macOS Dock stays hidden through the swap'); try { helper && helper.stop(); } catch {} saveNow(); }
 
 /* ------------------------------------------------------------------ the native helper */
-let helper = null, inFs = false, helperFps = 0, appsT = null;
+let helper = null, inFs = false, helperFps = 0, appsT = null, helperProtocol = 0, helperSpaces = false;
 function startHelper() {
   if (helper) return;
   helper = Native.Helper({ log: (m) => log(m), onEvent: (ev) => {
     if (!ev || typeof ev !== 'object') return;
-    if (ev.ev === 'ready') { helperFps = ev.fps || 0; log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); }
+    if (ev.ev === 'ready') { helperFps = ev.fps || 0; helperProtocol = ev.protocol || 0; helperSpaces = !!ev.spaces; log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); lastDropKey = ''; sendDropZones(); syncSpaces(); }
     else if (ev.ev === 'fullscreen') { if (inFs !== !!ev.on) { inFs = !!ev.on; broadcastDock('dock:fullscreen', inFs); } }
     else if (ev.ev === 'apps') { clearTimeout(appsT); appsT = setTimeout(() => refreshApps('helper ' + ev.why), 120); }
     else if (ev.ev === 'guarded') log('helper guards the macOS Dock with', ev.n, 'commands');
+    else if (ev.ev === 'spaces') { spacesNow = S.spaces ? Native.normSpaces(ev) : { ok: false, list: [] }; broadcastDock('spaces:update', spacesNow); }
+    else if (ev.ev === 'spacego') { if (!ev.ok) { log('spaces: could not switch,', ev.why); broadcastDock('spaces:result', { ok: false, why: ev.why || 'failed' }); } }
+    else if (ev.ev === 'filedrag') fileDragOver(ev.id == null ? null : ev.id);
   } });
   if (!helper.start()) helper = null;
 }
@@ -108,7 +111,7 @@ function makeDock(d) {
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(UI('dock.html'), { query: { display: String(d.id) } });
   const rec = { win, display: d, shown: true, pill: null };
-  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); Native.makeDock(win, true); refreshApps('load'); });
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); Native.makeDock(win, true); refreshApps('load'); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
   win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
   docks.set(d.id, rec);
@@ -118,13 +121,13 @@ function placeDocks() {
   const want = targetDisplays(), ids = new Set(want.map(d => d.id));
   for (const [id, r] of docks) if (!ids.has(id)) { try { r.win.destroy(); } catch {} docks.delete(id); }
   for (const d of want) { const r = docks.get(d.id); if (!r) makeDock(d); else { r.display = d; const b = boundsFor(d); if (JSON.stringify(r.win.getBounds()) !== JSON.stringify(b)) r.win.setBounds(b, false); } }
-  sendZones(true);
+  sendZones(true); sendDropZones();
 }
 function broadcastDock(ch, p) { for (const r of docks.values()) if (!r.win.isDestroyed()) try { r.win.webContents.send(ch, p); } catch {} }
 const dockFor = (e) => { for (const r of docks.values()) if (!r.win.isDestroyed() && r.win.webContents === e.sender) return r; return null; };
 const anyShown = () => [...docks.values()].some(r => r.shown && r.win.isVisible());
 let hiddenByUser = false;
-function toggleDock() { hiddenByUser = !hiddenByUser; for (const r of docks.values()) { if (hiddenByUser) r.win.hide(); else r.win.showInactive(); } sendZones(true); updateTicks(); }
+function toggleDock() { hiddenByUser = !hiddenByUser; for (const r of docks.values()) { if (hiddenByUser) r.win.hide(); else r.win.showInactive(); } sendZones(true); sendDropZones(); updateTicks(); }
 let lastZone = '';
 function sendZones(force) {
   if (!helper) return; const r = docks.get(screen.getPrimaryDisplay().id) || [...docks.values()][0]; if (!r || r.win.isDestroyed()) return;
@@ -132,6 +135,54 @@ function sendZones(force) {
   const z = Native.zoneFor({ edge: S.edge, winX, winY, pill: r.pill, screen: r.display.bounds });
   const key = JSON.stringify([z, on]); if (!force && key === lastZone) return; lastZone = key;
   helper.send({ cmd: 'zone', ...z }); helper.send({ cmd: 'keepclear', on });
+}
+
+/* ------------------------------------------------------------------ 1.1: Spaces, and file drags into the click-through dock */
+let spacesNow = { ok: false, list: [] }, spacesAskAt = 0;
+// the helper reports the desktops only while the strip is on (and whenever the Space changes); off, it does nothing
+function syncSpaces() {
+  if (!S.spaces) { spacesNow = { ok: false, list: [] }; broadcastDock('spaces:update', spacesNow); }
+  if (helper) helper.send({ cmd: 'spaces', on: !!S.spaces });
+}
+// The dock window lets the pointer through except over the dock, and only forwarded mouse moves tell it where the pointer
+// is. A drag from Finder sends none, so the helper says when a file drag is over a dock; that dock then catches the pointer
+// until the drag leaves or ends, and the drop lands on the icon under it.
+let lastDropKey = '';
+function sendDropZones() {
+  if (!helper) return; const rects = [];
+  for (const [id, r] of docks) { if (r.win.isDestroyed() || !r.win.isVisible() || hiddenByUser) continue; const [winX, winY] = r.win.getPosition(); const z = Native.dropZone({ edge: S.edge, winX, winY, pill: r.pill, size: S.size }); if (z) rects.push({ id, ...z }); }
+  const key = JSON.stringify(rects); if (key === lastDropKey) return; lastDropKey = key; helper.send({ cmd: 'dropzones', rects });
+}
+function fileDragOver(id) {
+  for (const [did, r] of docks) {
+    if (r.win.isDestroyed()) continue; const on = did === id;
+    if (on && !r.fileDrag) { r.fileDrag = true; try { r.win.setIgnoreMouseEvents(false); } catch {} try { r.win.webContents.send('dock:filedrag', true); } catch {} }
+    else if (!on && r.fileDrag) { r.fileDrag = false; try { r.win.setIgnoreMouseEvents(!r.over, { forward: true }); } catch {} try { r.win.webContents.send('dock:filedrag', false); } catch {} }
+  }
+}
+
+/* ------------------------------------------------------------------ 1.1: per-app Open at Login (System Events login items) */
+const loginCache = { list: null, at: 0, job: null };
+let fakeLogin = null; try { if (TEST && process.env.YPD_FAKE_LOGIN) fakeLogin = JSON.parse(process.env.YPD_FAKE_LOGIN); } catch {}
+const asq = (p) => '"' + String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+function loginItems(force) {
+  if (fakeLogin) return Promise.resolve({ ok: true, list: [...fakeLogin] });
+  if (!IS_MAC) return Promise.resolve({ ok: false, list: [] });
+  if (!force && loginCache.list && Date.now() - loginCache.at < 30000) return Promise.resolve({ ok: true, list: loginCache.list });
+  if (loginCache.job) return loginCache.job;
+  loginCache.job = sh('osascript', ['-e', 'set AppleScript\'s text item delimiters to linefeed', '-e', 'tell application "System Events" to set p to path of every login item', '-e', 'return p as text'], { timeout: 8000 })
+    .then(o => { loginCache.job = null; if (o == null) return { ok: false, list: [] }; loginCache.list = o.split('\n').map(x => x.trim().replace(/\/$/, '')).filter(Boolean); loginCache.at = Date.now(); return { ok: true, list: loginCache.list }; });
+  return loginCache.job;
+}
+async function setLoginItem(p, on) {
+  if (!okPath(p) || !/^\/.+\.app$/i.test(p)) return { ok: false };   // an app bundle, on every platform
+  if (fakeLogin) { fakeLogin = fakeLogin.filter(x => x !== p); if (on) fakeLogin.push(p); return { ok: true, on: !!on, list: [...fakeLogin] }; }
+  if (!IS_MAC) return { ok: false, why: 'mac' };
+  const script = on ? `tell application "System Events" to make login item at end with properties {path:${asq(p)}, hidden:false}` : `tell application "System Events" to delete (every login item whose path is ${asq(p)})`;
+  const r = await sh('osascript', ['-e', script], { timeout: 8000 });
+  loginCache.list = null; const now = await loginItems(true);
+  log('login item', on ? 'added' : 'removed', p, r == null ? '(failed)' : '');
+  return { ok: r != null, on: now.list.includes(p), list: now.list };
 }
 
 /* ------------------------------------------------------------------ running apps, badges and recents, pushed to the docks */
@@ -210,8 +261,24 @@ ipcMain.on('widget:media', (_e, cmd) => { if (!IS_MAC || !mediaNow) return; cons
 ipcMain.on('widget:calendar', () => { if (IS_MAC) execFile('open', ['-a', 'Calendar'], () => {}); });
 ipcMain.handle('widgets:now', () => widgetTick(true));
 // the dock window: only the dock itself catches the pointer, the rest passes through to whatever is behind
-ipcMain.on('dock:hover', (e, over) => { const r = dockFor(e); if (!r) return; try { r.win.setIgnoreMouseEvents(!over, { forward: true }); } catch {} });
-ipcMain.on('dock:rect', (e, pill) => { const r = dockFor(e); if (!r || !pill || !isFinite(pill.l + pill.t + pill.w + pill.h)) return; r.pill = pill; sendZones(); });
+ipcMain.on('dock:hover', (e, over) => { const r = dockFor(e); if (!r) return; r.over = !!over; if (!r.fileDrag) try { r.win.setIgnoreMouseEvents(!over, { forward: true }); } catch {}
+  if (over && S.spaces && helper && Date.now() - spacesAskAt > 3000) { spacesAskAt = Date.now(); helper.send({ cmd: 'spaces' }); } });   // desktops added in Mission Control show up on the next visit
+ipcMain.on('dock:rect', (e, pill) => { const r = dockFor(e); if (!r || !pill || !isFinite(pill.l + pill.t + pill.w + pill.h)) return; r.pill = pill; sendZones(); sendDropZones(); });
+ipcMain.handle('spaces:now', () => spacesNow);
+ipcMain.on('spaces:go', (_e, id) => { if (!Number.isInteger(id)) return; if (helper) helper.send({ cmd: 'spacego', id }); else broadcastDock('spaces:result', { ok: false, why: 'helper' }); });
+// files dropped on a stack: moved into its folder, or copied with Option. Only into a folder that is one of the stacks.
+let lastStackDrop = null;
+ipcMain.handle('stack:drop', async (_e, dest, files, copy) => {
+  if (!okPath(dest) || !Array.isArray(files)) return { ok: false };
+  const st = (S.stacks || []).find(x => x.path === dest || Settings.expand(x.path) === Settings.expand(dest)); if (!st) return { ok: false, error: 'not a stack' };
+  const res = await Stacks.dropInto(Settings.expand(st.path), files.filter(okPath).slice(0, 200), !!copy);
+  if (res.ok) { lastStackDrop = res; broadcastDock('stack:changed', st.path); }
+  log('stack drop', res.copy ? 'copied' : 'moved', res.done.length, 'into', st.path, res.failed ? `(${res.failed} failed)` : '');
+  return { ok: res.ok, n: res.done.length, copy: res.copy, skipped: res.skipped, failed: res.failed, error: res.error || null, stack: st.path };
+});
+ipcMain.handle('stack:undo', async () => { const d = lastStackDrop; lastStackDrop = null; if (!d) return 0; const n = await Stacks.undoDrop(d, (f) => shell.trashItem(f)); for (const st of S.stacks || []) broadcastDock('stack:changed', st.path); return n; });
+ipcMain.handle('login:items', () => loginItems(false));
+ipcMain.handle('login:set', (_e, p, on) => setLoginItem(p, !!on));
 ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown; updateTicks(); sendZones(); });
 ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(true, { forward: true }); } } catch {} });
 ipcMain.handle('dock:pin', (_e, p, index) => { if (!okPath(p)) return S.pinned; const pins = S.pinned.filter(x => x !== p); pins.splice(Number.isInteger(index) ? Math.max(0, Math.min(pins.length, index)) : pins.length, 0, p); patch({ pinned: pins }); return S.pinned; });
@@ -308,6 +375,8 @@ function applySettings(before) {
   if (before.edge !== S.edge || before.display !== S.display || before.hideMacDock !== S.hideMacDock || before.macDockConfirmed !== S.macDockConfirmed) placeDocks();
   if (JSON.stringify(before.shortcuts) !== JSON.stringify(S.shortcuts)) registerShortcuts();
   if (before.launchAtLogin !== S.launchAtLogin && IS_MAC && app.isPackaged) try { app.setLoginItemSettings({ openAtLogin: S.launchAtLogin }); } catch {}
+  if (before.spaces !== S.spaces) syncSpaces();
+  if (before.edge !== S.edge || before.size !== S.size) { lastDropKey = ''; setTimeout(sendDropZones, 400); }
   if (before.hideMacDock !== S.hideMacDock || before.edge !== S.edge || before.macDockConfirmed !== S.macDockConfirmed) syncMacDock().catch(e => log('macdock', e));
   broadcast('settings:update', publicSettings());
   updateTicks();
@@ -357,6 +426,14 @@ async function selfTest() {
     sw.destroy();
     ok(typeof Updater.actions.state === 'function' && !!Updater.actions.state().current, 'updater answers');
     ok(WhatsNew.WHATS_NEW.items.length > 0, 'What\'s new has items');
+    ok(typeof Stacks.dropInto === 'function' && Native.normSpaces({ ok: true, displays: [{ display: 'Main', spaces: [{ id: 1, n: 1, current: true }] }] }).ok && 'spaces' in S, '1.1 parts load (Spaces, stack drops)');
+    // 1.1: a file drag over the dock makes the click-through window catch the pointer, then let it go again. On a Mac the
+    // window add-on reads NSWindow.ignoresMouseEvents back, so this is the real window state, not our own bookkeeping.
+    const [did, dr] = [...docks.entries()][0]; fileDragOver(did); await new Promise(r => setTimeout(r, 150)); const c1 = Native.catchesPointer(dr.win);
+    fileDragOver(null); await new Promise(r => setTimeout(r, 150)); const c2 = Native.catchesPointer(dr.win);
+    ok(IS_MAC ? c1 === true && c2 === false : c1 === null, `a file drag over the dock makes its window catch the pointer, and let it go after (${c1}, ${c2})`);
+    if (IS_MAC) ok(await until(() => helperProtocol >= 3, 5000), `the helper speaks protocol 3 (${helperProtocol}; Spaces API ${helperSpaces ? 'found' : 'missing'})`);
+    ok(typeof loginItems === 'function' && typeof setLoginItem === 'function', 'login items are wired (not asked here: that would need the Automation prompt)');
     const helperOk = !IS_MAC || !!helper; ok(helperOk, 'native helper started' + (helper ? '' : ' (not on this OS)'));
   } catch (e) { ok(false, 'self test crashed: ' + e.message); }
   const fails = out.filter(l => l.startsWith('FAIL')).length;
@@ -365,4 +442,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { get S() { return S; }, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch } };
+module.exports = { _test: { get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch } };

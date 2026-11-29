@@ -45,13 +45,15 @@ function pages() {
       ${row('Show recent apps', 'Up to three apps you used lately sit after the running ones.', tg('recents'))}
       ${row('Kept apps', 'Drag icons on the dock to arrange them, drag one off to remove it, or drop an app from Finder onto the dock.', `<span class="hz" id="npins"></span>`)}</div>
       <div class="sec"><h2>Stacks</h2><div id="stacks"></div>
-      <div class="row"><div class="lab"><b>Add a folder</b><small>Any folder becomes a stack. Click it to fan it out, scroll on it to browse.</small></div><div class="ctl"><button class="btn flow" id="addStack">Choose a folder...</button></div></div>
+      <div class="row"><div class="lab"><b>Add a folder</b><small>Any folder becomes a stack. Click it to fan it out, scroll on it to browse, drag it to reorder. Drop files on a stack to move them into its folder, or hold Option to copy them.</small></div><div class="ctl"><button class="btn flow" id="addStack">Choose a folder...</button></div></div>
       ${row('Trash', 'Drop files on it to move them to the Trash. Right-click to empty it.', tg('trash'))}</div>`,
     widgets: `<div class="sec"><h2>On the dock</h2>
       ${row('Clock', 'Click it for a calendar.', tg('widgets.clock'))}
       ${row('Battery', 'Click it for the details.', tg('widgets.battery'))}
       ${row('Volume', 'Scroll on it to change the volume, click the speaker to mute.', tg('widgets.volume'))}
-      ${row('Now playing', 'Music or Spotify: play, pause and skip.', tg('widgets.media'))}</div>`,
+      ${row('Now playing', 'Music or Spotify: play, pause and skip.', tg('widgets.media'))}</div>
+      <div class="sec"><h2>Desktops</h2>
+      ${row('Show your desktops', 'A small strip of your Spaces with the one you are on marked. Click one to go there: YourperDock presses your Mission Control shortcut for it, which needs Accessibility. Hidden when macOS does not say which Spaces you have.', tg('spaces'))}</div>`,
     look: `<div class="sec"><h2>Theme</h2>
       ${row('Theme', 'Paper is warm and light, ink is deep and dark, automatic follows your Mac.', seg('theme', [['paper', 'Paper'], ['ink', 'Ink'], ['auto', 'Automatic']]))}</div>
       <div class="sec"><h2>Motion</h2>

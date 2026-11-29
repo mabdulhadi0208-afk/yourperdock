@@ -1,4 +1,7 @@
-/* The update card (from Surge 3.1.3's, made over): real download numbers, Reconnecting when GitHub stalls, a plain error
+/* 1.1: the version in the rail flips to the new one (the old number lifts away, the new one rises in on a spring) and the
+   restart has its own three-beat track (Away, Swap, Back) that fills as each beat happens, so a restart always shows
+   where it is. The "What is new" lines rise in one after another.
+   The update card (from Surge 3.1.3's, made over): real download numbers, Reconnecting when GitHub stalls, a plain error
    with Try again (it resumes) and Download in browser, never an endless spinner, and a restart that says what it does. */
 (() => {
 const $ = s => document.querySelector(s), api = window.ypd, Y = window.YPD, M = window.Mag;
@@ -13,7 +16,8 @@ function paint(u) {
   U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
   const recon = st === 'downloading' && !!U.reconnecting, dlErr = st === 'error' && U.errorKind === 'download';
   c.className = 'card ' + st + (recon ? ' recon' : '');
-  const V = (st === 'updated' || st === 'uptodate' || !L) ? C : L; $('#bigv').textContent = V.split('.').slice(0, 2).join('.');
+  const V = (st === 'updated' || st === 'uptodate' || !L) ? C : L, VV = V.split('.').slice(0, 2).join('.'), bv = $('#bigv');
+  if (bv.textContent !== VV) { const had = bv.dataset.v; bv.textContent = VV; bv.dataset.v = VV; if (had && !matchMedia('(prefers-reduced-motion: reduce)').matches) bv.animate([{ opacity: 0, transform: 'translateY(16px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' }); }
   const E = Y.esc;
   const T = { available: ['New version', `YourperDock <em>${E(L)}</em> is here`, 'It downloads in the background. You choose when to restart.'], checking: ['Software update', 'Looking for updates', 'One moment.'],
     downloading: ['Downloading', `Getting YourperDock <em>${E(L)}</em>`, 'Keep working, the dock stays right where it is.'], unpacking: ['Almost there', `Checking <em>${E(L)}</em>`, 'Making sure the download is complete and exactly the release.'],
@@ -31,7 +35,9 @@ function paint(u) {
   document.querySelectorAll('.st').forEach(s => { const i = +s.dataset.s; s.classList.toggle('done', at != null && (i < at || (st === 'installing' && i < 2))); s.classList.toggle('now', at != null && i === at && st !== 'ready'); s.classList.toggle('halt', dlErr && i === 0); });
   $('#s3').textContent = st === 'installing' ? 'Restarting' : 'Restart';
   restartT.forEach(clearTimeout); restartT = [];
-  if (st === 'installing') { const say = (t, ms) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700); say(`Swapping in ${L}.`, 1500); say('Opening YourperDock again.', 2400); }
+  const beat = (k) => { $('#rsf').style.setProperty('--r', k / 3); document.querySelectorAll('.rsl').forEach(x => x.classList.toggle('on', +x.dataset.k <= k)); };
+  $('#rs').classList.toggle('show', st === 'installing'); if (st !== 'installing') beat(0);
+  if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say('Opening YourperDock again.', 2400, 3); }
   $('#dl').classList.toggle('show', st === 'downloading'); $('#pc').textContent = p;
   $('#m1').innerHTML = U.size ? `<b>${fmt(U.bytes || 0)}</b> of ${fmt(U.size)}` : `<b>${fmt(U.bytes || 0)}</b>`;
   $('#m2').innerHTML = recon ? 'waiting for GitHub' : U.speed > 1024 ? `<b>${fmt(U.speed)}/s</b>${U.eta ? ', about ' + secs(U.eta) + ' left' : ''}` : 'starting';

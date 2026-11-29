@@ -39,6 +39,10 @@ html,body{height:100%;overflow:hidden;background:transparent;-webkit-user-select
 .slot.drag{z-index:5} .slot.drag .ic{filter:drop-shadow(0 12px 14px rgba(0,0,0,.28))}
 .slot.off .lift{opacity:.45}
 .slot.dropon .ic{outline:2px solid var(--m-acc);outline-offset:3px;border-radius:24%}
+/* 1.1: a file drag over a stack: an emerald halo rises behind the pile (opacity and transform only), dashed when copying */
+.slot.stack .ic::before{content:"";position:absolute;inset:-7%;border-radius:26%;background:var(--m-acc);opacity:0;transform:scale(.82);transition:opacity .25s var(--m-ease),transform .45s var(--sp,var(--m-ease));z-index:-1}
+.slot.stack.dropon .ic::before{opacity:.22;transform:none}
+.slot.stack.dropon.copy .ic{outline-style:dashed}
 /* stacks: a small pile of the newest items */
 .pile{position:absolute;inset:0}
 .pile i{position:absolute;inset:6%;border-radius:18%;background:var(--m-bg3) center/cover no-repeat;box-shadow:0 1px 2px rgba(0,0,0,.2)}
@@ -69,6 +73,17 @@ html,body{height:100%;overflow:hidden;background:transparent;-webkit-user-select
 .e-left .wmed .t,.e-right .wmed .t{display:none}
 .cb{all:unset;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;cursor:pointer}
 .cb svg{width:12px;height:12px}
+/* 1.1: Spaces, a quiet row of numbered desktops; the one you are on is filled emerald. Fullscreen apps are a short bar. */
+.wsp{gap:5px!important}
+.spc{all:unset;position:relative;box-sizing:border-box;min-width:calc(var(--size) * .5);height:calc(var(--size) * .5);padding:0 6px;border-radius:9px;display:grid;place-items:center;
+  font:600 11.5px/1 var(--m-font);font-variant-numeric:tabular-nums;color:var(--m-fg2);box-shadow:inset 0 0 0 1px var(--m-line2);cursor:pointer}
+.spc.full{min-width:calc(var(--size) * .26);padding:0;opacity:.7}
+.spc.full span::before{content:"";display:block;width:8px;height:2px;border-radius:1px;background:currentColor}
+.spc.cur{color:#fff;box-shadow:none;--flow:var(--m-acc-ink)}
+.spc.cur::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--m-acc);z-index:-2}
+.spc span{position:relative}
+.e-left .wsp,.e-right .wsp{gap:4px!important}
+.e-left .spc,.e-right .spc{min-width:calc(var(--size) * .62);height:calc(var(--size) * .42)}
 /* the name above the icon you are on: an ink label that rises on a spring (moved by transform only) */
 #tip{position:fixed;left:0;top:0;z-index:30;padding:6px 11px;border-radius:9px;font:550 12.5px/1 var(--m-font);white-space:nowrap;color:var(--m-on-solid);background:var(--m-solid);box-shadow:0 8px 18px -10px rgba(0,0,0,.6);opacity:0;pointer-events:none}
 #tip small{font-weight:450;opacity:.62;margin-left:7px;font-size:11px}

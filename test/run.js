@@ -1,9 +1,10 @@
 // npm test: every test, one after another, each in its own process. Electron tests run under xvfb-run on Linux without a
-// display. Prints one summary line per test and exits non-zero if any failed.  node test/run.js [names...] | shots
+// display. Prints one summary line per test and exits non-zero if any failed.  node test/run.js [names...] | shots | shots1x
 const { spawnSync } = require('child_process'); const path = require('path');
 const NODE = ['unit', 'macdock', 'updater-stall'];
-const ELECTRON = ['smoke', 'dockfeel', 'lag', 'flow', 'whatsnew'];
-let want = process.argv.slice(2); if (want[0] === 'shots') want = ['shots'];
+const ELECTRON = ['smoke', 'dockfeel', 'gestures', 'helper11', 'lag', 'flow', 'whatsnew'];
+// shots: the 2x (Retina) screenshots, test/shots2x.js; shots1x: the same at 1x, test/shots.js
+let want = process.argv.slice(2); if (want[0] === 'shots') want = ['shots2x']; else if (want[0] === 'shots1x') want = ['shots'];
 const list = want.length ? want : [...NODE, ...ELECTRON];
 const needX = process.platform === 'linux' && !process.env.DISPLAY;
 const electron = require('electron');
@@ -18,6 +19,6 @@ for (const t of list) {
   const okay = r.status === 0 && fail.length === 0 && pass > 0;
   results.push(okay); console.log(`${okay ? 'ok  ' : 'FAIL'} ${t.padEnd(14)} ${pass} passed, ${fail.length} failed, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   for (const f of fail) console.log('     ' + f);
-  for (const l of lines.filter(l => /^(perf|idle|magnification|ipc|  spring)/.test(l))) console.log('     ' + l.trim());
+  for (const l of lines.filter(l => /^(perf|idle|magnification|ipc|hidden|  spring)/.test(l))) console.log('     ' + l.trim());
 }
 process.exit(results.every(Boolean) ? 0 : 1);

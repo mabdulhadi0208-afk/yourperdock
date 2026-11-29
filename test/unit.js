@@ -11,6 +11,7 @@ const Settings = require('../lib/settings.js'), M = require('../ui/magnify.js'),
 /* settings */
 const d = Settings.sanitize({});
 ok(d.edge === 'bottom' && d.size === 48 && d.magnify && d.theme === 'auto' && d.pinned.length > 3 && d.stacks[0].path === '~/Downloads', 'defaults are sane');
+ok(d.spaces === false && Settings.sanitize({ spaces: 1 }).spaces === true && Settings.exportSettings(Settings.sanitize({ spaces: true }), '1.1.0').settings.spaces === true, '1.1: the desktops strip is off by default, and its setting exports');
 const s = Settings.sanitize({ edge: 'top', size: 900, magnification: 9, theme: 'neon', pinned: ['/Applications/Safari.app', '/Applications/Safari.app', 7, ''], widgets: { clock: false, nope: true }, shortcuts: { toggle: 'Alt+Command+D; rm -rf' }, evil: 1 });
 ok(s.edge === 'bottom' && s.size === 96 && s.magnification === 2.4 && s.theme === 'auto', 'bad values are clamped or reset');
 ok(s.pinned.length === 1 && !('evil' in s) && s.widgets.clock === false && !('nope' in s.widgets) && s.shortcuts.toggle === 'Alt+Command+D', 'lists are cleaned, unknown keys dropped, shortcuts validated');
@@ -77,6 +78,39 @@ ok(MD.isHidden('1', '1000') && !MD.isHidden('0', '1000') && !MD.isHidden('1', '0
   ok(apps.length === 2 && apps[0].front && apps[0].pid === 412 && apps[1].path === '/System/Applications/Mail.app', 'running apps: front app found, background apps and YourperDock itself left out');
   const b = Apps.parseBadges('@412\n"StatusLabel"={ "label"="" }\n@500\n"StatusLabel"={ "label"="12" }\n@9\n');
   ok(b[500] === '12' && !(412 in b) && !(9 in b), 'badge counts come from the system label, empty ones are left out');
+  // 1.1: every shape lsappinfo has been seen to print
+  const SAMPLES = [
+    ['a count', '@10\n"StatusLabel"={ "label"="3" }\n', { 10: '3' }],
+    ['CRLF line ends', '@11\r\n"StatusLabel"={ "label"="5" }\r\n', { 11: '5' }],
+    ['the answer split over lines, with a trailing ;', '@12\n"StatusLabel"={\n    "label"="8" ;\n}\n', { 12: '8' }],
+    ['on the same line as its marker', '@13 "StatusLabel"={ "label"="2" }\n', { 13: '2' }],
+    ['padding', '@14\n"StatusLabel"={ "label"=" 7 " }\n', { 14: '7' }],
+    ['a thousands separator', '@15\n"StatusLabel"={ "label"="1,024" }\n', { 15: '999+' }],
+    ['a capped count', '@16\n"StatusLabel"={ "label"="99+" }\n', { 16: '99+' }],
+    ['a dot badge', '@17\n"StatusLabel"={ "label"="\\u2022" }\n', { 17: '\u2022' }],
+    ['a word', '@18\n"StatusLabel"={ "label"="New" }\n', { 18: 'New' }],
+    ['escaped quotes, kept short', '@19\n"StatusLabel"={ "label"="a\\"bcdef" }\n', { 19: 'a"bc' }],
+    ['NULL', '@20\n"StatusLabel"=[ NULL ]\n@21\n"StatusLabel"=NULL\n', {}],
+    ['zero and empty', '@22\n"StatusLabel"={ "label"="0" }\n@23\n"StatusLabel"={ "label"="" }\n@24\n', {}],
+    ['other keys around it', '@25\n"LSDisplayName"="Mail"\n"StatusLabel"={ "label"="4" }\n"pid"=25\n', { 25: '4' }],
+    ['a label for the wrong key is ignored', '@26\n"Other"={ "name"="9" }\n', {}],
+    ['an emoji pair is never cut in half', '@27\n"StatusLabel"={ "label"="ab\uD83D\uDE00c" }\n', { 27: 'ab\uD83D\uDE00c' }],
+    ['junk', 'lsappinfo: error\n@x\n@\n', {}],
+  ];
+  for (const [what, out, want] of SAMPLES) { const got = Apps.parseBadges(out); ok(JSON.stringify(got) === JSON.stringify(want), `badges: ${what} (${JSON.stringify(got)})`); }
+  ok(JSON.stringify(Apps.parseBadges('"StatusLabel"={ "label"="6" }', 31)) === '{"31":"6"}' && JSON.stringify(Apps.parseBadges('', 31)) === '{}', 'badges: a single answer without markers belongs to the pid asked about');
+  ok(Apps.badgeText('12') === '12' && Apps.badgeText('1000') === '999+' && Apps.badgeText(null) === null && Apps.badgeText('(null)') === null, 'badge text: counts, caps and nothing');
+
+  /* 1.1: Spaces and drop zones */
+  const ns = Native.normSpaces({ ev: 'spaces', ok: true, switch: 'arrows', displays: [{ display: 'X', spaces: [{ id: 1, n: 1 }] }, { display: 'Main', spaces: [{ id: 5, n: 1, current: true }, { id: 9, n: 0, full: true }, { id: 'bad' }, { id: 6, n: 2 }] }] });
+  ok(ns.ok && ns.list.length === 3 && ns.list[0].current && ns.list[1].full && ns.switch === 'arrows', 'Spaces: the Main display\'s desktops, cleaned');
+  ok(!Native.normSpaces({ ok: false, why: 'unreadable' }).ok && !Native.normSpaces(null).ok && !Native.normSpaces({ ok: true, displays: [] }).ok && !Native.normSpaces({ ok: true, displays: [{ spaces: [] }] }).ok, 'Spaces: anything unreadable hides the strip');
+  ok(Native.normSpaces({ ok: true, switch: 'rm -rf', displays: [{ spaces: [{ id: 1 }] }] }).switch === 'none', 'Spaces: an unknown switch mode means none');
+  const dzb = Native.dropZone({ edge: 'bottom', winX: 0, winY: 400, pill: { l: 100, t: 500, w: 600, h: 70 }, size: 48 });
+  ok(dzb.x === 100 && dzb.w === 600 && dzb.y < 900 && dzb.y + dzb.h === 970, `drop zone: the shelf plus room above it (${JSON.stringify(dzb)})`);
+  const dzl = Native.dropZone({ edge: 'left', winX: 0, winY: 0, pill: { l: 6, t: 100, w: 70, h: 600 }, size: 48 });
+  ok(dzl.x === 6 && dzl.w > 70 && dzl.h === 600, 'drop zone on the left edge reaches out to the right');
+  ok(Native.dropZone({ edge: 'bottom', winX: 0, winY: 0, pill: null }) === null, 'no drop zone before the dock has drawn');
 
   /* stacks */
   const sorted = Stacks.sortEntries([{ name: 'old.pdf', t: 1 }, { name: '.DS_Store', t: 9 }, { name: 'new.png', t: 5 }, { name: 'x.crdownload', t: 8 }]);
@@ -85,6 +119,19 @@ ok(MD.isHidden('1', '1000') && !MD.isHidden('0', '1000') && !MD.isHidden('1', '0
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ypd-stack-')); fs.writeFileSync(path.join(tmp, 'a.txt'), 'a'); fs.mkdirSync(path.join(tmp, 'Folder'));
   const st = await Stacks.list(tmp); ok(st.items.length === 2 && st.items.some(i => i.kind === 'folder'), 'stacks read a real folder without blocking');
   const miss = await Stacks.list(path.join(tmp, 'nope')); ok(miss.items.length === 0 && miss.error === 'missing', 'a missing folder is an empty stack, not an error');
+  // 1.1: dropping files on a stack
+  const dst = path.join(tmp, 'Stack'), srcd = path.join(tmp, 'From'); fs.mkdirSync(dst); fs.mkdirSync(srcd);
+  fs.writeFileSync(path.join(srcd, 'a.txt'), 'new'); fs.writeFileSync(path.join(dst, 'a.txt'), 'old'); fs.writeFileSync(path.join(srcd, 'b'), 'b'); fs.mkdirSync(path.join(srcd, 'Dir')); fs.writeFileSync(path.join(srcd, 'Dir', 'x'), 'x');
+  const mv = await Stacks.dropInto(dst, [path.join(srcd, 'a.txt'), path.join(srcd, 'b'), path.join(srcd, 'Dir'), path.join(srcd, 'gone.txt'), dst, path.join(dst, 'a.txt')], false);
+  ok(mv.ok && mv.done.length === 3 && mv.skipped === 3 && fs.readFileSync(path.join(dst, 'a 2.txt'), 'utf8') === 'new' && fs.readFileSync(path.join(dst, 'a.txt'), 'utf8') === 'old' && fs.existsSync(path.join(dst, 'Dir', 'x')) && !fs.existsSync(path.join(srcd, 'b')),
+    `stack drop moves files and folders in, renames on a clash, skips what is missing, the stack itself and what is already there (${mv.done.length} moved, ${mv.skipped} skipped)`);
+  ok(await Stacks.undoDrop(mv, async () => {}) === 3 && fs.existsSync(path.join(srcd, 'a.txt')) && fs.existsSync(path.join(srcd, 'Dir', 'x')) && !fs.existsSync(path.join(dst, 'a 2.txt')), 'Undo moves them back');
+  const trashed = []; const cpy = await Stacks.dropInto(dst, [path.join(srcd, 'b')], true);
+  ok(cpy.ok && cpy.copy && fs.existsSync(path.join(srcd, 'b')) && fs.existsSync(path.join(dst, 'b')), 'with Option it copies');
+  ok(await Stacks.undoDrop(cpy, async (f) => trashed.push(f)) === 1 && trashed[0] === path.join(dst, 'b'), 'Undo of a copy sends the copy to the Trash');
+  const into = await Stacks.dropInto(path.join(srcd, 'Dir'), [srcd], false); ok(!into.ok && into.skipped === 1, 'a folder is never moved into itself');
+  ok((await Stacks.dropInto(path.join(tmp, 'nope'), [path.join(srcd, 'b')], false)).error === 'missing', 'a stack whose folder is gone refuses the drop');
+  const taken = new Set(); ok(Stacks.freeName(dst, 'a.txt', taken) === 'a 2.txt' && Stacks.freeName(dst, 'a.txt', taken) === 'a 3.txt' && Stacks.freeName(dst, '.hidden', new Set()) === '.hidden', 'free names count up like Finder');
 
   /* updater and What's new */
   const U = require('../lib/updater.js');

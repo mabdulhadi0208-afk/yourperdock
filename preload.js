@@ -1,6 +1,6 @@
 // The one bridge between YourperDock's pages and the main process (window.ypd).
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
-const CH = ['settings:update', 'settings:section', 'apps:update', 'widgets:data', 'dock:fullscreen', 'dock:keyfocus', 'trash:changed', 'updater:state'];
+const CH = ['settings:update', 'settings:section', 'apps:update', 'widgets:data', 'dock:fullscreen', 'dock:keyfocus', 'trash:changed', 'updater:state', 'spaces:update', 'spaces:result', 'dock:filedrag', 'stack:changed'];
 const inv = (c, ...a) => ipcRenderer.invoke(c, ...a), snd = (c, ...a) => ipcRenderer.send(c, ...a);
 contextBridge.exposeInMainWorld('ypd', {
   on: (ch, cb) => { if (CH.includes(ch)) ipcRenderer.on(ch, (_e, p) => cb(p)); },
@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('ypd', {
   whatsNew: () => inv('whatsnew:data'), whatsNewDone: () => snd('whatsnew:done'), playWhatsNew: () => snd('whatsnew:play'),
   updater: (name, arg) => inv('updater:action', name, arg), updHeight: (h) => snd('update:height', h),
   confirmMacDock: () => inv('macdock:confirm'), pickFolder: () => inv('dialog:folder'), lagStats: () => inv('lag:stats'),
+  spacesNow: () => inv('spaces:now'), spaceGo: (id) => snd('spaces:go', id),
+  stackDrop: (dest, files, copy) => inv('stack:drop', dest, files, !!copy), stackUndo: () => inv('stack:undo'),
+  loginItems: () => inv('login:items'), setLoginItem: (p, on) => inv('login:set', p, !!on),
   pathFor: (f) => { try { return webUtils.getPathForFile(f); } catch { return null; } },
   platform: process.platform,
 });

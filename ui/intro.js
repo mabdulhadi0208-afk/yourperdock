@@ -2,6 +2,8 @@
    1. The letterbox opens on ink, a hairline draws, and "YourperDock" rises letter by letter.
    2. The title lifts away and a dock assembles itself on the hairline, icon by icon, each one dropping in on a spring.
    3. An unseen pointer sweeps across it: the icons swell and part, with the name rising over each one.
+   3b. (1.1) A file falls from above into the stack at the end of the dock, which swells and dips to take it in, while the
+      desktops strip beside it slides its mark to the next desktop.
    4. Three cards: what makes it the perfect dock, and the refresh rate it runs at on this Mac.
    5. The tutorial: hover the dock to magnify it (it is live), drag to arrange, hold or right-click for more, and where
       Settings live. Skip or Escape end it at any point. Transform and opacity only; every loop stops when it settles. */
@@ -22,6 +24,9 @@ const word = 'YourperDock'; $('#title').innerHTML = [...word].map((c, i) => i >=
 const TILES = [['#e4ded2', '#15130f', 'F'], ['#15130f', '#f6f3ed', 'S'], ['#1f6b52', '#f6f3ed', 'M'], ['#c9bfae', '#15130f', 'N'], ['#a8323f', '#fcfbf8', 'C'], ['#5fae8f', '#0d0c0a', 'P'], ['#2b2925', '#e4ded2', 'T']];
 const NAMES = ['Finder', 'Safari', 'Messages', 'Notes', 'Calendar', 'Photos', 'Terminal'];
 const dk = $('#dk'); const items = TILES.map(([bg, fg, l], i) => { const d = document.createElement('div'); d.className = 'di' + (i === 1 ? ' front' : ''); d.innerHTML = `<i style="background:${bg};color:${fg}">${l}</i><span class="dot"></span>`; d.style.opacity = '0'; dk.appendChild(d); return { el: d, sp: { v: 1, vel: 0 }, s: 1, mag: true, name: NAMES[i] }; });
+// 1.1: a stack (a small pile) and the desktops strip, at the end of the demo dock. The strip rides along but never swells.
+{ const st = document.createElement('div'); st.className = 'di stk'; st.innerHTML = '<i><span class="pl"></span><span class="pl"></span><span class="pl"></span></i><span class="dot"></span>'; st.style.opacity = '0'; dk.appendChild(st); items.push({ el: st, sp: { v: 1, vel: 0 }, s: 1, mag: true, name: 'Downloads' });
+  const sp2 = document.createElement('div'); sp2.className = 'di dsp'; sp2.innerHTML = '<b class="on">1</b><b>2</b><b>3</b>'; sp2.style.opacity = '0'; dk.appendChild(sp2); items.push({ el: sp2, sp: { v: 1, vel: 0 }, s: 1, mag: false, name: 'Desktops' }); }
 let shelfW = 0, ptr = null, raf = 0, last = 0, geo = false, auto = null, live = false;
 function measure() { const r = dk.getBoundingClientRect(); for (const it of items) { it.cx = r.left + it.el.offsetLeft + it.el.offsetWidth / 2; it.w = it.el.offsetWidth; it.top = r.top + it.el.offsetTop; } geo = true; }
 function frame(ts) {
@@ -41,15 +46,15 @@ addEventListener('mousemove', e => { if (!live || auto) return; const r = dk.get
 
 /* the cards */
 const CARDS = [['spark', 'Swells on springs', 'Icons grow under your pointer and their neighbours slide aside, with no stepping and nothing to wait for.'],
-  ['stack', 'Stacks that fan out', 'Downloads and any folder, fanned or as a grid. Drag to arrange, drag off to remove, Undo if you change your mind.'],
+  ['stack', 'Stacks that take your files', 'Downloads and any folder, fanned or as a grid. Drop files on one to move them in, hold Option to copy, drag it to reorder.'],
   ['edge', 'Anywhere you want it', 'Bottom, left or right, on one display or all. It hides calmly and rises when you reach for it.']];
 $('#cards').innerHTML = CARDS.map(([i, h, p]) => `<div class="card">${Y.ic(i)}<h4>${h}</h4><p>${p}</p></div>`).join('');
 
 /* the tutorial */
 const STEPS = [['Hover', 'Move over the dock', 'It is live: the icons swell under your pointer, the name rises over the one you are on.'],
-  ['Arrange', 'Drag to arrange', 'Drag an icon along the dock and a gap opens where it lands. Drag it away and let go to remove it, with Undo.'],
+  ['Arrange', 'Drag to arrange', 'Drag an icon or a stack along the dock and a gap opens where it lands. Drag it away to remove it, with Undo. Drop files on a stack to move them in.'],
   ['More', 'Hold, or right-click', 'Hold an icon for quick actions: Show in Finder, Keep in Dock, Quit. Scroll on a running app to cycle its windows.'],
-  ['Settings', 'Make it yours', 'Size, magnification, position, themes and shortcuts live in Settings, from the dock icon in your menu bar.']];
+  ['Settings', 'Make it yours', 'Size, magnification, position, themes and shortcuts live in Settings, from the dock icon in your menu bar. Turn on Desktops there to see your Spaces on the dock.']];
 let step = -1;
 function showStep(i) {
   step = i; const t = $('#tut'); t.classList.remove('hidden');
@@ -80,11 +85,19 @@ const bars = [$('#bt'), $('#bb')];
   at(4900, () => document.querySelectorAll('.dk .dot').forEach((d, i) => { if (i < 4) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, delay: i * 60, fill: 'forwards' }); }));
   // the sweep: the dock swells and parts under an unseen pointer
   at(5200, () => { measure(); auto = { t0: performance.now(), dur: 2600 }; kick(); });
+  // 1.1: a file drops into the stack, and the desktops strip moves its mark along
+  at(8300, () => { const st = items[items.length - 2], r = st.el.getBoundingClientRect(), f = document.createElement('div'); f.className = 'fly'; document.querySelector('.film').appendChild(f);
+    const fr = document.querySelector('.film').getBoundingClientRect(), x = r.left - fr.left + r.width / 2 - 17, y = r.top - fr.top + 8;
+    const tip = $('#tipf'); tip.textContent = 'Move to Downloads'; tip.style.transform = `translate3d(${(r.left + r.width / 2 - tip.offsetWidth / 2).toFixed(1)}px,${(r.top - 46).toFixed(1)}px,0)`; anim(tip, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    f.animate([{ opacity: 0, transform: `translate3d(${x + 90}px,${y - 170}px,0) rotate(14deg) scale(1)` }, { opacity: 1, offset: .25 }, { opacity: 1, transform: `translate3d(${x}px,${y}px,0) rotate(0) scale(.62)`, offset: .85 }, { opacity: 0, transform: `translate3d(${x}px,${y + 14}px,0) scale(.4)` }], { duration: 1000, easing: 'cubic-bezier(.3,0,.25,1)', fill: 'forwards' }).onfinish = () => f.remove();
+    setTimeout(() => { Y.sound('drop'); st.el.querySelector('i').animate([{ transform: 'scale(1.18)' }, { transform: 'translateY(6px) scale(.96)' }, { transform: 'none' }], { duration: 700, easing: sp }); }, 860);
+    setTimeout(() => anim(tip, [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }), 1400);
+    setTimeout(() => { const b = [...items[items.length - 1].el.querySelectorAll('b')]; b[0].classList.remove('on'); b[1].classList.add('on'); b[1].animate([{ transform: 'scale(.75)' }, { transform: 'none' }], { duration: 600, easing: sp }); }, 1700); });
   // the cards and the refresh rate
-  at(8000, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
+  at(9700, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
   // the tutorial
-  at(11800, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
-  at(12400, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
+  at(13300, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
+  at(13900, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
 })();
 window.__intro = { get step() { return step; }, showStep, end, items };
 })();

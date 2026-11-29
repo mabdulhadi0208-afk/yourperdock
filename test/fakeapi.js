@@ -14,13 +14,16 @@ let S = { edge: 'bottom', display: 'primary', size: 48, magnify: true, magnifica
   widgets: { clock: true, battery: true, volume: true, media: false }, shortcuts: { toggle: 'Alt+Command+D', focus: 'Alt+Command+F', settings: 'Alt+Command+,' }, updater: { auto: true, popup: true }, introSeen: true };
 try { Object.assign(S, JSON.parse(process.env.FAKE_SETTINGS || '{}')); } catch {}
 const files = ['Quarterly notes.pdf', 'Paper studies.png', 'Sketch 04.png', 'Invoice 1182.pdf', 'Lecture.m4a', 'Release.dmg', 'Mood board.jpg', 'Draft v3.docx', 'Archive.zip', 'Interview.mov', 'Readme.txt', 'Plan.key', 'Map.pdf', 'Photo 2211.heic'];
-const UPD = JSON.parse(process.env.FAKE_UPDATER || '{"status":"available","current":"1.0.0","latest":"v1.1.0","size":104857600,"whatsNew":["Spaces in the dock","Smarter stacks","A calmer restart"]}');
+const UPD = JSON.parse(process.env.FAKE_UPDATER || '{"status":"available","current":"1.0.0","latest":"v1.1.0","size":104857600,"whatsNew":["Desktops on the dock","Drop files on a stack to move or copy them in","Open at Login for any app"]}');
+// 1.1: four desktops (the second is a fullscreen app), the first one current; FAKE_SPACES=none: Spaces cannot be read
+let SPACES = process.env.FAKE_SPACES === 'none' ? { ok: false, list: [] } : { ok: true, switch: process.env.FAKE_SPACES_SWITCH || 'number', list: [{ id: 3, n: 1, full: false, current: true }, { id: 8, n: 0, full: true, current: false }, { id: 4, n: 2, full: false, current: false }, { id: 5, n: 3, full: false, current: false }] };
+let LOGIN = [paths[3]];
 const emit = (ch, p) => (listeners[ch] || []).forEach(f => f(p));
 const api = {
   on: (ch, cb) => { (listeners[ch] = listeners[ch] || []).push(cb); },
   getSettings: async () => S, setSettings: async p => { S = { ...S, ...p }; acts.push(['set', p]); setTimeout(() => emit('settings:update', S), 0); return S; },
   resetSettings: async () => S, exportSettings: async () => ({ ok: true, data: '{}' }), importSettings: async () => ({ ok: false }),
-  info: async () => ({ version: '1.0.0', platform: 'darwin', fps: 120, helper: true, displays: [{ id: 1, label: 'Built-in Retina Display', primary: true, size: '1512 x 982', hz: 120 }, { id: 2, label: 'Studio Display', primary: false, size: '2560 x 1440', hz: 60 }] }),
+  info: async () => ({ version: '1.1.0', platform: 'darwin', fps: 120, helper: true, displays: [{ id: 1, label: 'Built-in Retina Display', primary: true, size: '1512 x 982', hz: 120 }, { id: 2, label: 'Studio Display', primary: false, size: '2560 x 1440', hz: 60 }] }),
   appsRunning: async () => [], appsInstalled: async () => names.map((n, i) => ({ path: paths[i], name: n })),
   appIcon: async p => { const i = paths.indexOf(p); return i < 0 ? null : svgIcon(i); },
   fileIcon: async p => fileSvg(files.findIndex(f => p.endsWith(f)) + 0),
@@ -29,9 +32,14 @@ const api = {
   pin: async (p, i) => { const pins = S.pinned.filter(x => x !== p); pins.splice(i == null ? pins.length : i, 0, p); S.pinned = pins; acts.push(['pin', p, i]); return pins; },
   unpin: async p => { S.pinned = S.pinned.filter(x => x !== p); acts.push(['unpin', p]); return S.pinned; },
   updater: async (name) => { if (name === 'state') return UPD; acts.push(['updater', name]); return UPD; },
-  whatsNew: async () => ({ version: '1.0.0', forVersion: '1.0.0', items: JSON.parse(process.env.FAKE_WN || 'null') || [{ icon: 'dock', text: 'Meet YourperDock: a dock that swells under your pointer on real springs' }, { icon: 'apps', text: 'Running apps wear a dot, the app in front an emerald bar' }, { icon: 'stack', text: 'Stacks for Downloads and any folder, fanned out or as a grid' }] }),
-  introData: async () => ({ version: '1.0.0', fps: 120 }), lagStats: async () => ({}), confirmMacDock: async () => true, widgetsNow: async () => {},
-  pathFor: () => null, platform: 'darwin',
+  whatsNew: async () => ({ version: '1.1.0', forVersion: '1.1.0', items: JSON.parse(process.env.FAKE_WN || 'null') || [{ icon: 'dock', text: 'Desktops on the dock: your Spaces with the one you are on marked, click one to go there' }, { icon: 'stack', text: 'Drop files on a stack to move them into its folder, or hold Option to copy them, with Undo' }, { icon: 'move', text: 'Drag a stack along the dock to reorder it, or drag it off to remove it' }, { icon: 'power', text: 'Open at Login for any app, from its right-click menu, under Options' }] }),
+  introData: async () => ({ version: '1.1.0', fps: 120 }), lagStats: async () => ({}), confirmMacDock: async () => true, widgetsNow: async () => {},
+  pathFor: (f) => (f && f.name ? '/Users/you/Desktop/' + f.name : null), platform: 'darwin',
+  // 1.1
+  spacesNow: async () => SPACES, spaceGo: (id) => { acts.push(['spaceGo', id]); SPACES = { ...SPACES, list: SPACES.list.map(x => ({ ...x, current: x.id === id })) }; setTimeout(() => emit('spaces:update', SPACES), 30); },
+  stackDrop: async (dest, files, copy) => { acts.push(['stackDrop', dest, files, !!copy]); setTimeout(() => emit('stack:changed', dest), 20); return { ok: true, n: files.length, copy: !!copy, skipped: 0, failed: 0, stack: dest }; },
+  stackUndo: async () => { acts.push(['stackUndo']); return 1; },
+  loginItems: async () => ({ ok: true, list: [...LOGIN] }), setLoginItem: async (p, on) => { acts.push(['setLoginItem', p, !!on]); LOGIN = LOGIN.filter(x => x !== p); if (on) LOGIN.push(p); return { ok: true, on: !!on, list: [...LOGIN] }; },
 };
 for (const k of ['appOpen', 'appToggle', 'appCycle', 'appNewWindow', 'appQuit', 'appForceQuit', 'reveal', 'openWith', 'openFile', 'trashOpen', 'hover', 'rect', 'shown', 'focusDock', 'volume', 'media', 'calendar', 'openSettings', 'quit', 'openExternal', 'introDone', 'playIntro', 'whatsNewDone', 'playWhatsNew', 'updHeight'])
   api[k] = (...a) => { acts.push([k, ...a]); };

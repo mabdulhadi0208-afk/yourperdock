@@ -51,4 +51,10 @@ li b{flex:none;width:18px;height:18px;border-radius:50%;background:var(--m-tint)
 .btn.going{opacity:.85}
 .card.installing h1{animation:breathe 1.2s var(--m-ease) both}
 @keyframes breathe{from{opacity:.4;transform:translateY(4px)}}
-@media (prefers-reduced-motion:reduce){li,.card.installing h1{animation:none}.st.now i,.sp{animation-duration:3s}}
+/* 1.1: the restart track: a hairline that fills beat by beat, with its three words lighting up in turn */
+.rs{display:none;position:relative;margin:14px 0 0;padding-top:12px}.rs.show{display:flex;justify-content:space-between}
+.rs::before,.rs i{content:"";position:absolute;left:0;right:0;top:0;height:3px;border-radius:2px;background:var(--m-bg3)}
+.rs i{background:var(--m-acc);transform-origin:0 50%;transform:scaleX(var(--r,0));transition:transform .8s var(--sp,var(--m-ease))}
+.rsl{font:600 11px/1 var(--m-font);letter-spacing:.12em;text-transform:uppercase;color:var(--m-fg3);opacity:.55;transition:opacity .4s,color .4s}
+.rsl.on{opacity:1;color:var(--m-acc-ink)}
+@media (prefers-reduced-motion:reduce){li,.card.installing h1{animation:none}.rs i{transition:none}.st.now i,.sp{animation-duration:3s}}

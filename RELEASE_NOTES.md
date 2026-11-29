@@ -1,3 +1,15 @@
+## YourperDock 1.1.0: desktops and stacks that take your files
+
+- Desktops on the dock: turn on Settings, Widgets, Show your desktops to see your Spaces with the one you are on marked, and click one to go there (uses your Mission Control shortcuts and Accessibility; hidden if macOS does not say which Spaces you have)
+- Drop files on a stack to move them into its folder, or hold Option to copy them, with Undo
+- Drag a stack along the dock to reorder it, or drag it off to remove it, with Undo
+- Whatever a file drag is over swells and says what will happen: Move to, Copy to, Open with, Move to Trash
+- Dropping files on the dock now works straight from Finder, even though the dock lets clicks through everywhere else
+- Open at Login for any app, from its right-click menu under Options
+- Badge counts read more reliably, including large counts and dot badges
+- The update card flips to the new version number and shows each beat of the restart
+- The intro shows a file dropping into a stack and the desktops strip moving along
+
 ## YourperDock 1.0.0: the perfect dock
 
 - Meet YourperDock: a dock that swells under your pointer on real springs, at your display's full refresh rate

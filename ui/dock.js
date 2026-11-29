@@ -9,7 +9,7 @@
 const api = window.ypd, M = window.Mag, Y = window.YPD;
 const $ = (s, r = document) => r.querySelector(s);
 const EDGE = () => S.edge || 'bottom', VERT = () => EDGE() !== 'bottom';
-let S = {}, RUN = [], RECENT = [], W = {};
+let S = {}, RUN = [], RECENT = [], W = {}, SP = { ok: false, list: [] };   // SP: the desktops (1.1)
 let ITEMS = [];                    // {key, kind, path, name, run, front, pid, badge, pinned, recent, el, sp, s, g}
 const iconCache = new Map(), stackCache = new Map();
 let trashN = 0;
@@ -37,6 +37,7 @@ function model() {
   if (stacks.length || S.trash !== false) out.push({ key: 'sep2', kind: 'sep' });
   stacks.forEach((st, i) => out.push({ key: 's:' + st.path, kind: 'stack', path: st.path, view: st.view, i, name: st.path.split('/').pop() || st.path }));
   if (S.trash !== false) out.push({ key: 'trash', kind: 'trash', name: 'Trash' });
+  if (S.spaces && SP.ok && SP.list.length) { out.push({ key: 'sep4', kind: 'sep' }); out.push({ key: 'spaces', kind: 'sp', name: 'Desktops' }); }
   const w = S.widgets || {}, ws = ['clock', 'battery', 'volume', 'media'].filter(k => w[k]);
   if (ws.length) { out.push({ key: 'sep3', kind: 'sep' }); for (const k of ws) out.push({ key: 'w:' + k, kind: 'w', wk: k, name: k }); }
   return out;
@@ -56,21 +57,23 @@ function fillSlot(it) {
   else if (it.kind === 'stack') paintStack(it);
   else if (it.kind === 'trash') { const k = trashN > 0 ? 'f' : 'e'; if (lift.dataset.k !== k) { lift.dataset.k = k; lift.innerHTML = TRASH_SVG(trashN > 0); } }
   else if (it.kind === 'w') paintWidget(it);
+  else if (it.kind === 'sp') paintSpaces(it);
   el.classList.toggle('run', !!it.run); el.classList.toggle('front', !!it.front); el.classList.toggle('recent', !!it.recent);
   let b = $('.badge', el); if (it.badge) { if (!b) { b = document.createElement('i'); b.className = 'badge'; $('.ic', el).appendChild(b); } if (b.textContent !== it.badge) b.textContent = it.badge; } else if (b) b.remove();
 }
 function makeSlot(it) {
   const el = document.createElement('div');
   if (it.kind === 'sep') { el.className = 'sep'; it.el = el; return el; }
-  el.className = 'slot ' + it.kind + (it.kind === 'w' ? ' w w-' + it.wk : '');
+  el.className = 'slot ' + it.kind + (it.kind === 'w' ? ' w w-' + it.wk : it.kind === 'sp' ? ' w' : '');
   if (it.path) el.dataset.path = it.path;
-  el.innerHTML = it.kind === 'w' ? '<div class="ic"></div>' : '<div class="ic"><div class="lift"></div></div><i class="dot"></i>';
-  if (it.kind === 'w') el.firstChild.classList.add('lift');
+  const flat = it.kind === 'w' || it.kind === 'sp';
+  el.innerHTML = flat ? '<div class="ic"></div>' : '<div class="ic"><div class="lift"></div></div><i class="dot"></i>';
+  if (flat) el.firstChild.classList.add('lift');
   it.el = el; return el;
 }
 let lastKey = '', built = false;
 function build(force) {
-  const next = model(), key = next.map(i => i.key + (i.run ? 'r' : '') + (i.front ? 'f' : '') + (i.badge || '') + (i.pid || '')).join('|') + EDGE() + S.size;
+  const next = model(), key = next.map(i => i.key + (i.run ? 'r' : '') + (i.front ? 'f' : '') + (i.badge || '') + (i.pid || '') + (i.kind === 'sp' ? spKey() : '')).join('|') + EDGE() + S.size;
   if (key === lastKey && !force) return; lastKey = key;
   if (drag) return;                       // never under a drag: it rebuilds when the drag ends
   const row = $('#row'), old = new Map(ITEMS.map(i => [i.key, i]));
@@ -128,7 +131,9 @@ function frame(ts) {
     const peak = S.magnify === false || drag || openPop ? 1 : (S.magnification || 1.7), reach = (S.size || 48) * 3.1;
     const p = drag ? null : (kIdx >= 0 && ITEMS[kIdx] ? ITEMS[kIdx].cx : ptr);
     for (const it of G.items) {
-      const tS = it.mag ? M.targetScale(p == null ? null : p - it.cx, peak, reach) : 1;
+      let tS = it.mag ? M.targetScale(p == null ? null : p - it.cx, peak, reach) : 1;
+      if (it === dropIt) tS = Math.max(tS, Math.min(peak, 1.32));        // the icon a file drag is over swells to say "here"
+
       if (it.sp.v !== tS || it.sp.vel) { if (cfgMag ? M.step(it.sp, tS, dt, cfgMag) : (it.sp.v = tS, it.sp.vel = 0, false)) moving = true; }
       it.s = it.sp.v;
       if (it.g.v !== it.g.t || it.g.vel) { if (cfgMag ? M.step(it.g, it.g.t, dt, M.SPRINGS.mag) : (it.g.v = it.g.t, it.g.vel = 0, false)) moving = true; }
@@ -164,7 +169,7 @@ function writeDock() {
 /* ---------------------------------------------------------------- the label */
 function setTip(it) {
   const t = $('#tip');
-  if (!it || it.kind === 'sep' || it.kind === 'w' || drag || openPop || ctxOpen) { if (tipItem) { tipItem = null; tipT = 0; kick(); } return; }
+  if (!it || it.kind === 'sep' || it.kind === 'w' || it.kind === 'sp' || drag || openPop || ctxOpen) { if (tipItem) { tipItem = null; tipT = 0; kick(); } return; }
   if (tipItem !== it) { tipItem = it; const sub = it.kind === 'app' && it.run ? (it.front ? 'in front' : 'running') : it.recent ? 'recent' : it.kind === 'trash' && trashN > 0 ? `${trashN} item${trashN === 1 ? '' : 's'}` : '';
     t.innerHTML = Y.esc(it.name) + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; if (tipT === 0) tipSp.v = Math.min(tipSp.v, .0); }
   tipT = 1; kick();
@@ -233,7 +238,7 @@ document.addEventListener('mousedown', e => {
   if (openPop && !cl(e, '.pop') && !cl(e, '.slot.stack,.slot.w') && !cl(e, '#fan')) closePop();
   if (e.button !== 0) return;
   const it = itemAt(e); down = { x: e.clientX, y: e.clientY, it, t: performance.now() };
-  if (it && it.kind !== 'w' && it.kind !== 'sep') holdT = setTimeout(() => { holdT = 0; if (down && !drag) { suppress = true; openCtx(it, true); } }, 480);
+  if (it && it.kind !== 'w' && it.kind !== 'sep' && it.kind !== 'sp') holdT = setTimeout(() => { holdT = 0; if (down && !drag) { suppress = true; openCtx(it, true); } }, 480);
 });
 document.addEventListener('mouseup', e => { clearTimeout(holdT); holdT = 0; if (drag) endDrag(e); down = null; if (suppress) setTimeout(() => (suppress = false), 60); });
 document.addEventListener('click', e => {
@@ -241,9 +246,10 @@ document.addEventListener('click', e => {
   if (it.kind === 'app') activate(it);
   else if (it.kind === 'stack') toggleStack(it);
   else if (it.kind === 'trash') api?.trashOpen();
+  else if (it.kind === 'sp') { const b = e.target.closest && e.target.closest('.spc'); if (b) goSpace(+b.dataset.id); }
 });
 document.addEventListener('auxclick', e => { if (e.button !== 1) return; const it = itemAt(e); if (it && it.kind === 'app') { e.preventDefault(); if (it.run) api?.appNewWindow({ pid: it.pid, path: it.path }); else activate(it); } });
-document.addEventListener('contextmenu', e => { e.preventDefault(); const it = itemAt(e); if (it && it.kind !== 'sep' && it.kind !== 'w') openCtx(it, false); else if (cl(e, '#dock')) openDockMenu(e); });
+document.addEventListener('contextmenu', e => { e.preventDefault(); const it = itemAt(e); if (it && it.kind !== 'sep' && it.kind !== 'w' && it.kind !== 'sp') openCtx(it, false); else if (cl(e, '#dock')) openDockMenu(e); });
 let wheelAt = 0;
 document.addEventListener('wheel', e => {
   const it = itemAt(e); if (!it) { if (openPop?.kind === 'fan') fanScroll(e.deltaY + e.deltaX); return; }
@@ -277,7 +283,10 @@ function rowsFor(it) {
   if (it.run) rows.push(['New window', () => api?.appNewWindow({ pid: it.pid, path: it.path }), 'spark']);
   rows.push(['Show in Finder', () => api?.reveal(it.path), 'folder']);
   rows.push([pinned ? 'Remove from Dock' : 'Keep in Dock', () => pinned ? removeApp(it) : keepApp(it), pinned ? 'x' : 'check']);
-  rows.push(['Options', null, 'chev', 'sub', [[pinned ? 'Kept in Dock' : 'Keep in Dock', () => pinned ? null : keepApp(it), pinned ? 'check' : 'dock'], ['Show in Finder', () => api?.reveal(it.path), 'folder'], ['Dock Settings...', () => api?.openSettings(), 'gear']]]);
+  const login = api?.loginItems ? api.loginItems().catch(() => null) : Promise.resolve(null);   // asked as the menu opens, read when Options does
+  rows.push(['Options', null, 'chev', 'sub', async () => { const li = await login, rowsSub = [[pinned ? 'Kept in Dock' : 'Keep in Dock', () => pinned ? null : keepApp(it), pinned ? 'check' : 'dock']];
+    if (li && li.ok) { const on = li.list.includes(it.path); rowsSub.push(['Open at Login', () => setLogin(it, !on), on ? 'check' : 'power']); }
+    rowsSub.push(['Show in Finder', () => api?.reveal(it.path), 'folder'], ['Dock Settings...', () => api?.openSettings(), 'gear']); return rowsSub; }]);
   if (it.run) { rows.push(['sep']); rows.push(['Quit', () => api?.appQuit({ pid: it.pid, path: it.path }), 'power']); rows.push(['Force Quit', () => api?.appForceQuit(it.pid), 'x', 'dg']); }
   return rows;
 }
@@ -285,7 +294,7 @@ function renderRows(c, rows) {
   c.innerHTML = rows.map((r, i) => r[0] === 'h' ? `<div class="h" style="--i:${i}">${Y.esc(r[1])}</div>` : r[0] === 'sep' ? `<div class="sepm" style="--i:${i}"></div>`
     : `<div class="it flow ${r[3] === 'dg' ? 'dg' : ''}" data-i="${i}" style="--i:${i}"><span>${Y.esc(r[0])}</span>${Y.ic(r[2] || 'spark')}</div>`).join('');
   c.querySelectorAll('.it').forEach(n => { const r = rows[+n.dataset.i];
-    if (r[3] === 'sub') { n.onmouseenter = () => openSub(n, r[4]); }
+    if (r[3] === 'sub') { n.onmouseenter = async () => { const rows = typeof r[4] === 'function' ? await r[4]() : r[4]; if (ctxOpen && n.isConnected) openSub(n, rows); }; }
     else n.onclick = () => { closeCtx(); r[1] && r[1](); }; });
 }
 function openSub(n, rows) {
@@ -328,7 +337,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && its[i]) { e.preventDefault(); its[i].onclick ? its[i].click() : its[i].onmouseenter?.(); } return; }
   if (kIdx < 0) return;
   const fwd = VERT() ? 'ArrowDown' : 'ArrowRight', back = VERT() ? 'ArrowUp' : 'ArrowLeft';
-  const nav = ITEMS.map((it, i) => [it, i]).filter(([it]) => it.kind !== 'sep' && it.kind !== 'w').map(([, i]) => i);
+  const nav = ITEMS.map((it, i) => [it, i]).filter(([it]) => it.kind !== 'sep' && it.kind !== 'w' && it.kind !== 'sp').map(([, i]) => i);
   let p = nav.indexOf(kIdx);
   if (e.key === fwd) { e.preventDefault(); setKFocus(nav[Math.min(nav.length - 1, p + 1)]); }
   else if (e.key === back) { e.preventDefault(); setKFocus(nav[Math.max(0, p - 1)]); }
@@ -369,7 +378,7 @@ function hideToast() { clearTimeout(toastT); const t = $('#toast'); if (!t.class
 /* ---------------------------------------------------------------- drag to arrange, drag off to remove, drop from Finder */
 let drag = null;
 function startDrag(e) {
-  const it = down.it; if (!it || !(it.kind === 'app') || !G) return; clearTimeout(holdT); holdT = 0;
+  const it = down.it; if (!it || !(it.kind === 'app' || it.kind === 'stack') || !G) return; clearTimeout(holdT); holdT = 0;
   const from = G.items.indexOf(it); if (from < 0) return;
   drag = { it, from, to: from, x0: G.v ? down.y : down.x, x: it.off || 0, off: false, base: it.off || 0 };
   it.el.classList.add('drag'); setTip(null); closeCtx(); closePop(); setOver(true); kick();
@@ -380,9 +389,9 @@ function dragMove(e) {
   const ed = EDGE(), size = S.size || 48, edgeC = ed === 'bottom' ? innerHeight - c : ed === 'left' ? c : innerWidth - c;
   const off = edgeC > (it.thick || size) + size * 1.6 + 30;
   if (off !== drag.off) { drag.off = off; it.el.classList.toggle('off', off); if (off) Y.sound('hover'); }
-  // where it would land among the apps (only before the stacks)
-  const apps = G.items.filter(x => x.kind === 'app' && !x.recent), cur = a;
-  let to = drag.from; if (!off) { to = 0; for (const x of apps) if (x !== it && cur > x.cx) to = G.items.indexOf(x) + (G.items.indexOf(x) < drag.from ? 1 : 0); if (to > drag.from) to = Math.max(to, drag.from); }
+  // where it would land among its own kind: an app among the kept apps, a stack among the stacks (1.1)
+  const apps = groupOf(it), cur = a;
+  let to = drag.from; if (!off) { to = G.items.indexOf(apps[0]); for (const x of apps) if (x !== it && cur > x.cx) to = G.items.indexOf(x) + (G.items.indexOf(x) < drag.from ? 1 : 0); if (to > drag.from) to = Math.max(to, drag.from); }
   drag.to = off ? -1 : Math.min(to, G.items.indexOf(apps[apps.length - 1]));
   const w = it.w + parseFloat(getComputedStyle($('#row')).gap || 6);
   for (let i = 0; i < G.items.length; i++) { const x = G.items[i]; if (x === it) continue;
@@ -393,6 +402,7 @@ function dragMove(e) {
     x.g.t = g; }
   kick();
 }
+const groupOf = (it) => G.items.filter(x => it.kind === 'stack' ? x.kind === 'stack' : x.kind === 'app' && !x.recent);
 async function endDrag(e) {
   const d = drag, it = d.it; drag = null; it.el.classList.remove('drag', 'off'); suppress = true;
   for (const x of G.items) x.g.t = 0;
@@ -400,10 +410,18 @@ async function endDrag(e) {
     const r = it.el.querySelector('.ic').getBoundingClientRect(), img = it.el.querySelector('img');
     const g = document.createElement('div'); g.className = 'ghost poof'; g.style.cssText = `width:${r.width}px;height:${r.height}px;background-image:url("${img?.src || ''}");--g0:translate3d(${r.left}px,${r.top}px,0)`; document.body.appendChild(g); setTimeout(() => g.remove(), 500);
     it.el.style.opacity = '0';
+    if (it.kind === 'stack') { await removeStack(it); return; }
     if ((S.pinned || []).includes(it.path)) await removeApp(it, true); else { it.el.style.opacity = ''; build(true); }
     return;
   }
   if (d.to === d.from || d.to < 0) { kick(); return; }
+  if (it.kind === 'stack') {
+    const order = G.items.filter(x => x.kind === 'stack' && x !== it); order.splice(order.filter(x => x.cx < d.a).length, 0, it);
+    const stacks = order.map(x => (S.stacks || [])[x.i]).filter(Boolean), visual = it.cx + d.x;
+    S.stacks = stacks; await api?.setSettings({ stacks }); lastKey = ''; build(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => { const n = ITEMS.find(x => x.key === it.key); if (n && G) { n.g.v = visual - n.cx; n.g.vel = 0; n.g.t = 0; kick(); } }));
+    Y.sound('drop'); return;
+  }
   // the new order of the kept apps: a running app dropped among them becomes kept
   const order = G.items.filter(x => x.kind === 'app' && !x.recent && x !== it);
   order.splice(order.filter(x => x.cx < d.a).length, 0, it);
@@ -414,10 +432,26 @@ async function endDrag(e) {
   Y.sound('drop');
 }
 // files and apps dragged in from Finder
-let dropGap = -1;
-addEventListener('dragover', e => { if (![...(e.dataTransfer?.types || [])].includes('Files')) return; e.preventDefault(); if (!G) measure(); if (!G) return;
-  const it = itemAt(e); document.querySelectorAll('.slot.dropon').forEach(x => x !== it?.el && x.classList.remove('dropon'));
-  if (it && (it.kind === 'app' || it.kind === 'trash')) { it.el.classList.add('dropon'); openGap(-1); return; }
+let dropGap = -1, dropIt = null, dropCopy = false;
+// 1.1: the icon a file drag is over says what will happen: it swells, wears an emerald ring, and the label reads
+// "Move to Downloads" (or "Copy to", with Option), "Open with Safari", "Move to Trash". The dock magnifies under the drag.
+function setDropOn(it, copy) {
+  if (it === dropIt && copy === dropCopy) return;
+  if (dropIt && dropIt !== it) dropIt.el.classList.remove('dropon', 'copy');
+  dropIt = it; dropCopy = !!copy;
+  const t = $('#tip');
+  if (!it) { if (tipItem) { tipItem = null; tipT = 0; } kick(); return; }
+  it.el.classList.add('dropon'); it.el.classList.toggle('copy', it.kind === 'stack' && dropCopy);
+  const text = it.kind === 'stack' ? `${dropCopy ? 'Copy to' : 'Move to'} ${it.name}` : it.kind === 'trash' ? 'Move to Trash' : `Open with ${it.name}`;
+  const sub = it.kind === 'stack' ? (dropCopy ? 'Option held' : 'hold Option to copy') : '';
+  tipItem = it; t.innerHTML = Y.esc(text) + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; tipT = 1; kick();
+}
+function dropEnd() { setDropOn(null); openGap(-1); if (ptr != null) { ptr = null; kick(); } }
+addEventListener('dragover', e => { if (![...(e.dataTransfer?.types || [])].includes('Files')) return; e.preventDefault(); if (hidden) reveal(); if (!G) measure(); if (!G) return;
+  const z = inZone(e), np = z ? (G.v ? e.clientY : e.clientX) : null; if (np !== ptr) { ptr = np; kick(); }
+  const it = itemAt(e);
+  if (it && (it.kind === 'app' || it.kind === 'trash' || it.kind === 'stack')) { setDropOn(it, e.altKey); try { e.dataTransfer.dropEffect = it.kind === 'stack' ? (e.altKey ? 'copy' : 'move') : it.kind === 'trash' ? 'move' : 'copy'; } catch {} openGap(-1); return; }
+  setDropOn(null);
   const a = G.v ? e.clientY : e.clientX, apps = G.items.filter(x => x.kind === 'app' && x.pinned); let gi = apps.length;
   for (let i = 0; i < apps.length; i++) if (a < apps[i].cx) { gi = i; break; }
   openGap(gi);
@@ -427,17 +461,53 @@ function openGap(gi) {
   const apps = G.items.filter(x => x.kind === 'app' && x.pinned), w = (S.size || 48) + 6, at = gi >= 0 ? G.items.indexOf(apps[gi] || apps[apps.length - 1]) + (apps[gi] ? 0 : 1) : -1;
   G.items.forEach((x, i) => { x.g.t = at < 0 ? 0 : (i < at ? -w / 2 : w / 2); }); kick();
 }
-addEventListener('dragleave', e => { if (e.relatedTarget) return; openGap(-1); document.querySelectorAll('.slot.dropon').forEach(x => x.classList.remove('dropon')); });
+addEventListener('dragleave', e => { if (e.relatedTarget) return; dropEnd(); });
 addEventListener('drop', async e => {
-  e.preventDefault(); const files = [...(e.dataTransfer?.files || [])].map(f => api?.pathFor(f)).filter(Boolean); const it = itemAt(e), gi = dropGap; openGap(-1);
-  document.querySelectorAll('.slot.dropon').forEach(x => x.classList.remove('dropon'));
+  e.preventDefault(); const files = [...(e.dataTransfer?.files || [])].map(f => api?.pathFor(f)).filter(Boolean); const it = itemAt(e), gi = dropGap, copy = e.altKey; dropEnd();
   if (!files.length) return;
+  if (it && it.kind === 'stack') { stackDropped(it, await api?.stackDrop(it.path, files, copy)); return; }
   if (it && it.kind === 'trash') { await api?.trashFiles(files); Y.sound('poof'); refreshTrash(); return; }
   if (it && it.kind === 'app') { api?.openWith(it.path, files); launchFx(it); return; }
   let idx = gi < 0 ? (S.pinned || []).length : gi;
   for (const f of files) if (/\.app$/i.test(f)) { S.pinned = await api?.pin(f, idx++) || S.pinned; }
   Y.sound('drop'); build(true);
 });
+
+function stackDropped(it, r) {
+  if (!r || !r.ok) { Y.sound('close'); toast(r && r.error === 'perm' ? `macOS did not let YourperDock put files in ${it.name}.` : r && r.skipped && !r.failed ? `Already in ${it.name}.` : `Could not ${r && r.copy ? 'copy' : 'move'} that into ${it.name}.`, 'OK', null); return; }
+  Y.sound('drop'); const k = (S.size || 48) * 0.2; it.hop = { sp: { v: 0, vel: k * 9 }, left: 0, kick: 0 }; kick();   // the stack takes the files in with a small dip
+  stackCache.delete(it.path); paintStack(it);
+  toast(`${r.copy ? 'Copied' : 'Moved'} ${r.n} item${r.n === 1 ? '' : 's'} to ${it.name}`, 'Undo', async () => { await api?.stackUndo(); Y.sound('poof'); });
+}
+
+/* ---------------------------------------------------------------- Spaces (1.1): your desktops, the current one marked */
+const spKey = () => SP.list.map(s => s.id + (s.current ? '*' : '') + (s.full ? 'f' : '')).join(',');
+function paintSpaces(it) {
+  const box = $('.lift', it.el), k = spKey(); if (box.dataset.k === k) return;
+  const first = !box.dataset.k; box.dataset.k = k; box.className = 'ic lift wsp';
+  const want = SP.list.map(s => String(s.id)).join(), have = [...box.querySelectorAll('.spc')].map(b => b.dataset.id).join();
+  if (want !== have) box.innerHTML = SP.list.map(s => `<button class="spc flow${s.full ? ' full' : ''}" data-id="${s.id}" aria-label="${s.full ? 'Fullscreen app' : 'Desktop ' + s.n}"><span>${s.full ? '' : s.n}</span></button>`).join('');
+  box.querySelectorAll('.spc').forEach(b => { const s = SP.list.find(x => String(x.id) === b.dataset.id), on = !!(s && s.current); if (b.classList.contains('cur') !== on) { b.classList.toggle('cur', on); if (on && !first && S.motion !== 'off') b.animate([{ transform: 'scale(.8)' }, { transform: 'none' }], { duration: 520, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' }); } });
+}
+function goSpace(id) {
+  const s = SP.list.find(x => x.id === id); if (!s) return;
+  if (s.current) return;
+  if (SP.switch === 'ax') { spaceHelp('ax'); return; }
+  if (SP.switch === 'none') { spaceHelp('shortcut'); return; }
+  Y.sound('click'); SP = { ...SP, list: SP.list.map(x => ({ ...x, current: x.id === id })) }; build();   // marked at once; the helper confirms
+  api?.spaceGo(id);
+}
+function spaceHelp(why) {
+  if (why === 'ax') toast('To switch desktops from the dock, allow YourperDock in Accessibility.', 'Settings', () => api?.openSettings('widgets'));
+  else if (why === 'shortcut') toast('Turn on a Mission Control shortcut (Switch to Desktop, or Move left and right a space) to switch from the dock.', 'Settings', () => api?.openSettings('widgets'));
+  else toast('That desktop is gone.', 'OK', null);
+}
+async function setLogin(it, on) {
+  const r = await api?.setLoginItem(it.path, on);
+  if (!r || !r.ok) { toast('macOS did not let YourperDock change your login items. Allow it in Privacy and Security, Automation.', 'OK', null); return; }
+  Y.sound(on ? 'drop' : 'poof');
+  toast(r.on ? `${it.name} opens when you log in` : `${it.name} no longer opens when you log in`, 'Undo', () => api?.setLoginItem(it.path, !on));
+}
 
 /* ---------------------------------------------------------------- stacks: fanned or as a grid, springing out of the icon */
 let openPop = null;        // { kind: 'fan'|'grid'|'cal'|'bat', it, items }
@@ -574,8 +644,13 @@ async function refreshTrash() { const n = await api?.trashCount(); trashN = n > 
   api?.on('dock:fullscreen', on => { fsNow = !!on; if (fsNow) { if (!overNow) hide(); } else if (!S.autohide) reveal(); });
   api?.on('dock:keyfocus', () => { if (hidden) reveal(); const i = ITEMS.findIndex(x => x.kind === 'app'); setKFocus(i); });
   api?.on('trash:changed', refreshTrash);
+  api?.on('spaces:update', d => { SP = d && d.ok ? d : { ok: false, list: [] }; build(); });
+  api?.on('spaces:result', r => { if (r && !r.ok) { spaceHelp(r.why); api?.spacesNow?.().then(d => { SP = d && d.ok ? d : { ok: false, list: [] }; build(); }); } });
+  api?.on('stack:changed', p => { stackCache.delete(p); for (const it of ITEMS) if (it.kind === 'stack' && it.path === p) paintStack(it); if (openPop && openPop.it?.path === p && openPop.kind === 'grid') closePop(); });
+  api?.on('dock:filedrag', on => { if (!on) dropEnd(); });
+  api?.spacesNow?.().then(d => { if (d && d.ok) { SP = d; build(); } });
   refreshTrash(); api?.widgetsNow?.();
   api?.shown(true);
 })();
-window.__ypd = { get items() { return ITEMS; }, get G() { return G; }, measure, kick, work: (on) => { workOn = on; if (on) window.__ypdWork = []; return window.__ypdWork; }, hide, reveal, get hidden() { return hidden; }, openStack: (i) => openStack(ITEMS.filter(x => x.kind === 'stack')[i || 0]), closePop, toast, get raf() { return raf; }, setKFocus, get state() { return { ctxOpen, pop: openPop && openPop.kind, drag: !!drag, hidden, raf: !!raf }; } };
+window.__ypd = { get items() { return ITEMS; }, get G() { return G; }, measure, kick, work: (on) => { workOn = on; if (on) window.__ypdWork = []; return window.__ypdWork; }, hide, reveal, get hidden() { return hidden; }, openStack: (i) => openStack(ITEMS.filter(x => x.kind === 'stack')[i || 0]), closePop, toast, get raf() { return raf; }, setKFocus, get SP() { return SP; }, get dropIt() { return dropIt; }, get state() { return { ctxOpen, pop: openPop && openPop.kind, drag: !!drag, hidden, raf: !!raf }; } };
 })();

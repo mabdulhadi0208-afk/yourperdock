@@ -1,7 +1,7 @@
 {
   "name": "yourperdock",
   "productName": "YourperDock",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "YourperDock: the perfect dock for your Mac, with Lumen's springs and Maison look.",
   "main": "main.js",
   "author": "YourperDock",
@@ -10,6 +10,7 @@
     "start": "electron .",
     "test": "node test/run.js",
     "shots": "node test/run.js shots",
+    "shots:1x": "node test/run.js shots1x",
     "icon": "node scripts/icon.js",
     "build": "electron-builder --mac dmg zip"
   },
