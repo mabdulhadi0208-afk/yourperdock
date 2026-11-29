@@ -57,7 +57,7 @@ jobs:
           grep -q '"ev":"spacego"' helper-v11.json || { echo "::error::ypd-dock did not answer a Space switch"; exit 1; }
           grep -q '"protocol":3' helper-v11.json || { echo "::error::ypd-dock is not protocol 3"; exit 1; }
           grep -q '"ev":"fullscreen"' helper-v11.json || { echo "::error::ypd-dock stopped answering after the drop zones"; exit 1; }
-          grep '"ev":"spaces"' helper-v11.json | grep -q '"ok":true' && echo "Spaces are readable on this runner" || echo "Spaces not readable on this runner (the strip hides; that is the designed fallback)
+          grep '"ev":"spaces"' helper-v11.json | grep -q '"ok":true' && echo "Spaces are readable on this runner" || echo "Spaces not readable on this runner (the strip hides; that is the designed fallback)"
       - name: The helper restores Apple's Dock when its parent dies
         run: |
           set -e
