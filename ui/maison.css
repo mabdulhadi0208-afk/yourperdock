@@ -1,0 +1,61 @@
+/* YourperDock: Maison, the family look of Lumen, Drop and Surge. Warm paper in light, deep ink in dark, hairlines, one
+   emerald accent, Instrument Serif for the big words and Geist for the interface. No gradients, rainbow, blur or
+   backdrop-filter, at most one soft shadow. Motion: the flow hover (a fill grows from where the pointer came in, clipped
+   inside the control, and the label flips with it at about 30%), springs, and transform and opacity only. No emoji. */
+@font-face{font-family:"Geist";src:url("../fonts/geist.woff2") format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0020-007E,U+00A0-00FF,U+0131,U+0152-0153,U+02C6,U+02DA,U+02DC,U+2013-2014,U+2018-201E,U+2020-2022,U+2026,U+2030,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212}
+@font-face{font-family:"Geist";src:url("../fonts/geist-ext.woff2") format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0100-024F,U+20A0-20AB,U+20AD-20CF}
+@font-face{font-family:"Instrument Serif";src:url("../fonts/instrument-serif.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Instrument Serif";src:url("../fonts/instrument-serif-italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+:root{
+  --m-bg:#f6f3ed;--m-bg2:#eeeae1;--m-bg3:#e4ded2;--m-card:#fcfbf8;
+  --m-fg:#15130f;--m-fg2:#5d574c;--m-fg3:#857e71;
+  --m-line:rgba(21,19,15,.1);--m-line2:rgba(21,19,15,.2);--m-tint:rgba(21,19,15,.055);
+  --m-solid:#15130f;--m-on-solid:#f6f3ed;
+  --m-acc:#1f6b52;--m-acc-ink:#1f6b52;--m-on-acc:#ffffff;--m-acc-tint:rgba(31,107,82,.1);
+  --m-danger:#a8323f;
+  --m-float:0 18px 44px -22px rgba(21,19,15,.42);
+  --m-ease:cubic-bezier(.2,.8,.2,1);
+  --flow-in:.7s;--flow-out:.45s;--flow-flip:.25s;--flow-flip-at:.21s;
+  --m-font:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  --m-serif:"Instrument Serif","Iowan Old Style","Palatino Linotype",Georgia,serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --m-bg:#0d0c0a;--m-bg2:#161512;--m-bg3:#211f1b;--m-card:#151411;
+  --m-fg:#f2eee5;--m-fg2:#aba495;--m-fg3:#857e71;
+  --m-line:rgba(242,238,229,.1);--m-line2:rgba(242,238,229,.2);--m-tint:rgba(242,238,229,.07);
+  --m-solid:#f2eee5;--m-on-solid:#0d0c0a;
+  --m-acc:#1f6b52;--m-acc-ink:#5fae8f;--m-acc-tint:rgba(95,174,143,.14);
+  --m-float:0 18px 44px -20px rgba(0,0,0,.85);
+  color-scheme:dark;
+}}
+*,*::before,*::after{box-sizing:border-box;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html,body{margin:0;font-family:var(--m-font);color:var(--m-fg);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:var(--m-font)}
+::selection{background:var(--m-acc-tint)}
+.serif{font-family:var(--m-serif);font-weight:400;letter-spacing:-.01em}
+svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* the flow hover: ui/flow.js sets --fx/--fy where the pointer came in and --fd, the circle that just covers the control
+   from there. The control clips it (overflow hidden, own stacking context), so it never spreads past its own box. */
+.flow{--flow:var(--m-solid);--flow-fg:var(--m-on-solid);
+  transition:color var(--flow-flip) var(--m-ease),transform .4s var(--m-ease)}
+/* doubled class: wins over any `all:unset` on a button, so the fill is always clipped inside its control */
+.flow.flow,#toast button.flow{position:relative;isolation:isolate;overflow:hidden}
+.flow::before{content:"";position:absolute;z-index:-1;left:var(--fx,50%);top:var(--fy,100%);width:var(--fd,260%);aspect-ratio:1;border-radius:50%;pointer-events:none;
+  background:var(--flow);transform:translate(-50%,-50%) scale(0);transition:transform var(--flow-out) var(--m-ease)}
+.flow:hover::before,.flow.sel::before{transform:translate(-50%,-50%) scale(1);transition-duration:var(--flow-in)}
+.flow:hover,.flow.sel{color:var(--flow-fg);transition-delay:var(--flow-flip-at),0s}
+.flow:hover *,.flow.sel *{color:inherit}
+.flow.pri{--flow:var(--m-acc);--flow-fg:var(--m-on-acc)}
+.flow.dg{--flow:var(--m-danger);--flow-fg:#fff}
+.flow:active{transform:scale(.96);transition-duration:var(--flow-flip),.12s}
+
+.btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 15px;border-radius:999px;cursor:pointer;
+  font:600 13px/1 var(--m-font);color:var(--m-fg);background:var(--m-card);box-shadow:inset 0 0 0 1px var(--m-line2)}
+.btn.pri{color:var(--m-on-solid);background:var(--m-solid);box-shadow:none}
+.btn.pri.flow{--flow:var(--m-acc);--flow-fg:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.btn:focus-visible{box-shadow:inset 0 0 0 1px var(--m-acc),0 0 0 3px var(--m-acc-tint)}
+kbd{font:500 11px/1 var(--m-font);color:var(--m-fg2);padding:3px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--m-line2)}
+@media (prefers-reduced-motion:reduce){.flow,.flow::before{transition:none!important}}

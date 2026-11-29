@@ -1,0 +1,23 @@
+// npm test: every test, one after another, each in its own process. Electron tests run under xvfb-run on Linux without a
+// display. Prints one summary line per test and exits non-zero if any failed.  node test/run.js [names...] | shots
+const { spawnSync } = require('child_process'); const path = require('path');
+const NODE = ['unit', 'macdock', 'updater-stall'];
+const ELECTRON = ['smoke', 'dockfeel', 'lag', 'flow', 'whatsnew'];
+let want = process.argv.slice(2); if (want[0] === 'shots') want = ['shots'];
+const list = want.length ? want : [...NODE, ...ELECTRON];
+const needX = process.platform === 'linux' && !process.env.DISPLAY;
+const electron = require('electron');
+const results = [];
+for (const t of list) {
+  const file = path.join(__dirname, t + '.js'), t0 = Date.now();
+  const isNode = NODE.includes(t);
+  const cmd = isNode ? (needX && t === 'macdock' ? ['xvfb-run', '-a', process.execPath, file] : [process.execPath, file]) : [...(needX ? ['xvfb-run', '-a'] : []), electron, file, '--no-sandbox'];
+  const env = { ...process.env, YPD_NODE: process.execPath }; delete env.ELECTRON_RUN_AS_NODE;
+  const r = spawnSync(cmd[0], cmd.slice(1), { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600000, maxBuffer: 64 << 20 });
+  const lines = (r.stdout || '').split('\n'); const pass = lines.filter(l => /^PASS /.test(l)).length, fail = lines.filter(l => /^FAIL /.test(l));
+  const okay = r.status === 0 && fail.length === 0 && pass > 0;
+  results.push(okay); console.log(`${okay ? 'ok  ' : 'FAIL'} ${t.padEnd(14)} ${pass} passed, ${fail.length} failed, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  for (const f of fail) console.log('     ' + f);
+  for (const l of lines.filter(l => /^(perf|idle|magnification|ipc|  spring)/.test(l))) console.log('     ' + l.trim());
+}
+process.exit(results.every(Boolean) ? 0 : 1);

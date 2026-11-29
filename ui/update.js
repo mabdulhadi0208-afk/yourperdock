@@ -1,0 +1,62 @@
+/* The update card (from Surge 3.1.3's, made over): real download numbers, Reconnecting when GitHub stalls, a plain error
+   with Try again (it resumes) and Download in browser, never an endless spinner, and a restart that says what it does. */
+(() => {
+const $ = s => document.querySelector(s), api = window.ypd, Y = window.YPD, M = window.Mag;
+{ const r = M.simulate(M.SPRINGS.pop, 0, 1, 120, 2000), end = (r.settleMs || 900) / 1000, pts = []; for (let i = 0; i <= 32; i++) { const t = end * i / 32, p = r.path.find(q => q[0] >= t) || r.path[r.path.length - 1]; pts.push(i === 32 ? 1 : p[1]); } document.documentElement.style.setProperty('--sp', `linear(${pts.map(x => +x.toFixed(4)).join(', ')})`); }
+const fmt = b => (b / 1048576).toFixed(1) + ' MB', secs = s => s >= 60 ? Math.round(s / 60) + ' min' : Math.max(1, s) + ' s';
+$('#x').innerHTML = Y.ic('x'); $('#ei').innerHTML = Y.ic('alert'); $('#chk').innerHTML = Y.ic('check'); $('#verified').innerHTML = Y.ic('shield') + 'Verified';
+document.querySelectorAll('.st i').forEach(d => d.innerHTML = Y.ic('check'));
+$('#card').animate([{ opacity: 0, transform: 'translateY(-14px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 640, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+let U = {}, restartT = [], goT = 0;
+function paint(u) {
+  if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
+  U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
+  const recon = st === 'downloading' && !!U.reconnecting, dlErr = st === 'error' && U.errorKind === 'download';
+  c.className = 'card ' + st + (recon ? ' recon' : '');
+  const V = (st === 'updated' || st === 'uptodate' || !L) ? C : L; $('#bigv').textContent = V.split('.').slice(0, 2).join('.');
+  const E = Y.esc;
+  const T = { available: ['New version', `YourperDock <em>${E(L)}</em> is here`, 'It downloads in the background. You choose when to restart.'], checking: ['Software update', 'Looking for updates', 'One moment.'],
+    downloading: ['Downloading', `Getting YourperDock <em>${E(L)}</em>`, 'Keep working, the dock stays right where it is.'], unpacking: ['Almost there', `Checking <em>${E(L)}</em>`, 'Making sure the download is complete and exactly the release.'],
+    ready: ['Ready to install', `YourperDock <em>${E(L)}</em> is ready`, 'Restart now. It takes about 3 seconds, your dock and settings stay exactly as they are, and Apple\'s Dock never flickers back.'],
+    installing: ['Restarting', 'See you in a moment', 'Closing YourperDock.'],
+    error: dlErr ? ['Update paused', `<em>${E(L)}</em> did not finish`, ''] : U.errorKind === 'check' ? ['Update paused', 'Could not check', ''] : ['Update paused', 'Not this time', ''],
+    uptodate: ['All good', 'YourperDock is up to date', ''], updated: ['You are on the new version', `Welcome to YourperDock <em>${E(C)}</em>`, 'Here is what changed.'] }[st] || ['Software update', 'Update YourperDock', ''];
+  $('#eye').textContent = T[0]; $('#title').innerHTML = T[1]; $('#sub').textContent = T[2]; $('#sub').style.display = T[2] ? '' : 'none';
+  if (recon) { $('#eye').textContent = 'Reconnecting'; $('#sub').textContent = 'GitHub stopped sending for a moment. YourperDock picks up where it left off.'; $('#sub').style.display = ''; }
+  const flow = (['available', 'downloading', 'unpacking', 'ready', 'installing'].includes(st) || dlErr) && L && L !== C;
+  $('#tube').style.display = flow ? '' : 'none'; $('#steps').style.display = flow && st !== 'available' ? '' : 'none'; $('#from').textContent = C; $('#to').textContent = L;
+  const p = st === 'downloading' || dlErr ? (U.size ? Math.min(99, Math.floor((U.bytes || 0) / U.size * 100)) : (U.progress || 0)) : ['unpacking', 'ready', 'installing'].includes(st) ? 100 : 0;
+  $('#fill').style.setProperty('--f', p / 100); $('#ring').style.setProperty('--p', p);
+  const at = { downloading: 0, unpacking: 1, ready: 2, installing: 2 }[st];
+  document.querySelectorAll('.st').forEach(s => { const i = +s.dataset.s; s.classList.toggle('done', at != null && (i < at || (st === 'installing' && i < 2))); s.classList.toggle('now', at != null && i === at && st !== 'ready'); s.classList.toggle('halt', dlErr && i === 0); });
+  $('#s3').textContent = st === 'installing' ? 'Restarting' : 'Restart';
+  restartT.forEach(clearTimeout); restartT = [];
+  if (st === 'installing') { const say = (t, ms) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700); say(`Swapping in ${L}.`, 1500); say('Opening YourperDock again.', 2400); }
+  $('#dl').classList.toggle('show', st === 'downloading'); $('#pc').textContent = p;
+  $('#m1').innerHTML = U.size ? `<b>${fmt(U.bytes || 0)}</b> of ${fmt(U.size)}` : `<b>${fmt(U.bytes || 0)}</b>`;
+  $('#m2').innerHTML = recon ? 'waiting for GitHub' : U.speed > 1024 ? `<b>${fmt(U.speed)}/s</b>${U.eta ? ', about ' + secs(U.eta) + ' left' : ''}` : 'starting';
+  const A = U.attempt || 1, Tt = U.tries || 0; $('#try').textContent = A > 1 ? (Tt && A <= Tt ? `Attempt ${A} of ${Tt}` : `Attempt ${A}`) : '';
+  $('#dls').textContent = recon ? `Reconnecting at ${p}%` : A > 1 ? 'Connected again, resuming' : 'Downloading from GitHub';
+  $('#err').classList.toggle('show', st === 'error'); if (st === 'error') { $('#eh').textContent = dlErr ? 'The download stopped' : U.errorKind === 'check' ? 'GitHub did not answer' : 'Something went wrong'; $('#ep').textContent = (U.error || 'YourperDock will try again on its own.') + (U.browserUrl ? ' Or download it in your browser and install it by hand.' : ''); }
+  $('#web').style.display = st === 'error' && U.browserUrl ? '' : 'none';
+  const news = (st === 'available' || st === 'ready' || st === 'updated') && U.whatsNew?.length; $('#notes').classList.toggle('show', !!news);
+  if (news) { $('#nh').innerHTML = `What is new in ${E(st === 'updated' ? C : L)} <span>${U.whatsNew.length} change${U.whatsNew.length === 1 ? '' : 's'}</span>`; $('#news').innerHTML = U.whatsNew.map((t, i) => `<li style="--i:${i}"><b>${i + 1}</b><span>${E(t)}</span></li>`).join(''); }
+  $('#verified').style.visibility = ['ready', 'installing', 'updated', 'unpacking'].includes(st) ? 'visible' : 'hidden';
+  const b = $('#go'); b.disabled = false;
+  if (st === 'ready') b.textContent = 'Restart now'; else if (st === 'downloading') b.textContent = 'Cancel'; else if (st === 'error') b.textContent = 'Try again';
+  else if (st === 'checking' || st === 'installing' || st === 'unpacking') { b.innerHTML = `<i class="sp"></i>${st === 'installing' ? 'Restarting' : st === 'unpacking' ? 'Verifying' : 'Checking'}`; b.disabled = true; }
+  else if (st === 'updated' || st === 'uptodate') b.textContent = 'Done'; else b.textContent = 'Update now';
+  b.classList.toggle('pri', !(st === 'downloading' || st === 'unpacking')); b.style.display = st === 'installing' ? 'none' : '';
+  $('#skip').style.display = (st === 'available' || st === 'ready') ? '' : 'none'; $('#later').style.display = ['updated', 'uptodate', 'installing', 'checking', 'error'].includes(st) ? 'none' : '';
+  requestAnimationFrame(() => api?.updHeight(Math.ceil($('#card').offsetHeight + 40)));
+}
+function pressed() { const b = $('#go'); b.classList.add('going'); b.innerHTML = '<i class="sp"></i>Starting'; clearTimeout(goT); goT = setTimeout(() => { b.classList.remove('going'); paint(U); }, 10000); }
+$('#go').onclick = () => { const st = U.status; if (['unpacking', 'checking', 'installing'].includes(st)) return;
+  if (st === 'ready') { pressed(); api?.updater('install'); } else if (st === 'downloading') api?.updater('cancel'); else if (st === 'error') { pressed(); api?.updater('retry'); }
+  else if (st === 'updated' || st === 'uptodate') api?.updater('close'); else { pressed(); api?.updater('download'); } };
+$('#later').onclick = () => api?.updater('later'); $('#web').onclick = () => api?.updater('browser'); $('#skip').onclick = () => api?.updater('skip');
+$('#x').onclick = () => api?.updater(U.status === 'updated' || U.status === 'uptodate' ? 'close' : 'later');
+addEventListener('keydown', e => { if (e.key === 'Escape') $('#x').click(); else if (e.key === 'Enter' && !$('#go').disabled && U.status !== 'downloading') $('#go').click(); });
+(async () => { paint(await api?.updater('state') || {}); api?.on('updater:state', paint); })();
+window.__upd = { paint };
+})();

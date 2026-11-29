@@ -1,0 +1,368 @@
+// YourperDock: the main process. One dock window per display it shows on, the Settings window, the intro, the What's new
+// film and the update card; the menu-bar icon; settings; the native helper; hiding and always restoring Apple's Dock.
+// Speed rules: nothing here polls while the dock is hidden, every helper process starts on a worker thread (lib/procs.js),
+// and every IPC handler is timed by the lag watch below.
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, shell, globalShortcut, nativeTheme, dialog, powerMonitor } = require('electron');
+const path = require('path'), fs = require('fs'), os = require('os');
+const { execFile, sh } = require('./lib/procs.js');
+const Settings = require('./lib/settings.js');
+const Apps = require('./lib/apps.js');
+const Stacks = require('./lib/stacks.js');
+const Native = require('./lib/native.js');
+const { MacDock } = require('./lib/macdock.js');
+const WhatsNew = require('./lib/whatsnew.js');
+const Updater = require('./lib/updater.js');
+const IS_MAC = process.platform === 'darwin';
+const TEST = !!process.env.YPD_TEST, SELFTEST = process.env.YPD_SELFTEST || '';
+const UI = (f) => path.join(__dirname, 'ui', f);
+const PRELOAD = path.join(__dirname, 'preload.js');
+
+/* ------------------------------------------------------------------ log (~/Library/Logs/YourperDock/yourperdock.log) */
+let logFile = null; try { const d = app.getPath('logs'); fs.mkdirSync(d, { recursive: true }); logFile = path.join(d, 'yourperdock.log'); } catch {}
+function log(...a) { const line = `[${new Date().toISOString()}] ${a.map(x => x instanceof Error ? (x.stack || x.message) : typeof x === 'object' ? JSON.stringify(x) : String(x)).join(' ')}\n`; try { if (logFile) fs.appendFileSync(logFile, line); } catch {} if (TEST) try { process.stderr.write(line); } catch {} }
+process.on('uncaughtException', e => log('UNCAUGHT', e)); process.on('unhandledRejection', e => log('UNHANDLED', e));
+
+/* ------------------------------------------------------------------ lag watch (from Surge 3.1.4): every IPC handler is timed and the
+   main event loop is looked at once a second; anything that holds the main process for 100 ms or more is logged. */
+const stats = { ipc: new Map(), stalls: [], current: '', spawnsMain: 0 };
+const slowLogged = new Map();
+function noteSlow(name, ms) { const n = Date.now(); if (ms < 100 || n - (slowLogged.get(name) || 0) < 10000) return; slowLogged.set(name, n); log(`lag: ${name} held the main process for ${Math.round(ms)} ms`); }
+function timed(name, fn) { return function (...a) { const t0 = performance.now(), prev = stats.current; stats.current = name; try { return fn.apply(this, a); } finally { const ms = performance.now() - t0; stats.current = prev; const e = stats.ipc.get(name) || { n: 0, total: 0, max: 0 }; e.n++; e.total += ms; e.max = Math.max(e.max, ms); stats.ipc.set(name, e); noteSlow('ipc ' + name, ms); } }; }
+{ const h = ipcMain.handle.bind(ipcMain), o = ipcMain.on.bind(ipcMain); ipcMain.handle = (ch, fn) => h(ch, timed(ch, fn)); ipcMain.on = (ch, fn) => o(ch, timed(ch, fn)); }
+{ let last = performance.now(); const t = setInterval(() => { const n = performance.now(), late = n - last - 1000; last = n; if (late > 16) { stats.stalls.push(Math.round(late)); if (stats.stalls.length > 200) stats.stalls.shift(); noteSlow('main event loop (last: ' + (stats.current || 'timer') + ')', late); } }, 1000); t.unref?.(); }
+
+/* ------------------------------------------------------------------ settings */
+let S = Settings.sanitize({});
+const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+function loadSettings() { let raw = {}; try { raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch {} S = Settings.sanitize(raw); return raw; }
+let saveT = null;
+function saveNow() { clearTimeout(saveT); saveT = null; try { fs.mkdirSync(path.dirname(settingsPath()), { recursive: true }); const tmp = settingsPath() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(S, null, 2)); fs.renameSync(tmp, settingsPath()); } catch (e) { log('save failed', e); } }
+function save() { if (!saveT) saveT = setTimeout(saveNow, 250); }
+function patch(p) {
+  const before = S; const next = { ...S, ...p };
+  for (const k of ['widgets', 'shortcuts', 'updater']) if (p[k]) next[k] = { ...S[k], ...p[k] };
+  S = Settings.sanitize(next); save(); applySettings(before); return S;
+}
+const publicSettings = () => { const o = { ...S }; delete o.macDockBackup; return o; };
+function broadcast(ch, payload) { for (const w of BrowserWindow.getAllWindows()) { if (!w.isDestroyed()) try { w.webContents.send(ch, payload); } catch {} } }
+
+/* ------------------------------------------------------------------ Apple's Dock: hidden while we run, always back on quit or crash */
+const macDock = MacDock({
+  sh: (c, a) => (IS_MAC ? sh(c, a, { timeout: 5000 }) : Promise.resolve(null)),
+  shSync: (c, a) => { if (!IS_MAC) return null; try { return String(require('child_process').execFileSync(c, a, { timeout: 4000, encoding: 'utf8' }) || '').trim(); } catch { return null; } },
+  getBackup: () => S.macDockBackup, setBackup: (b) => { S.macDockBackup = b; saveNow(); },
+  guard: (cmds) => { if (helper) helper.send({ cmd: 'guard', restore: cmds || [] }); },
+  log: (m) => log('macdock:', m),
+});
+async function syncMacDock() {
+  if (!IS_MAC && !process.env.YPD_HELPER) return;
+  const want = S.hideMacDock && S.macDockConfirmed;
+  if (want && (!macDock.hidden || macDock.edge !== S.edge)) await macDock.hide(S.edge);
+  else if (!want && (macDock.hidden || S.macDockBackup)) await macDock.restore();
+}
+let cleaned = false;
+// keepMacDock: YourperDock is restarting into an update. Apple's Dock stays hidden through the swap (the new copy finds the
+// backup and keeps it hidden, so nothing flickers); if the new copy never starts, the swap script reopens this one, and
+// the next start restores from the backup.
+function cleanExit(keepMacDock) { if (cleaned) return; cleaned = true; if (keepMacDock !== true) { try { macDock.restoreSync(); } catch (e) { log('restore on quit failed', e); } } else log('restarting into an update: the macOS Dock stays hidden through the swap'); try { helper && helper.stop(); } catch {} saveNow(); }
+
+/* ------------------------------------------------------------------ the native helper */
+let helper = null, inFs = false, helperFps = 0, appsT = null;
+function startHelper() {
+  if (helper) return;
+  helper = Native.Helper({ log: (m) => log(m), onEvent: (ev) => {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.ev === 'ready') { helperFps = ev.fps || 0; log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); }
+    else if (ev.ev === 'fullscreen') { if (inFs !== !!ev.on) { inFs = !!ev.on; broadcastDock('dock:fullscreen', inFs); } }
+    else if (ev.ev === 'apps') { clearTimeout(appsT); appsT = setTimeout(() => refreshApps('helper ' + ev.why), 120); }
+    else if (ev.ev === 'guarded') log('helper guards the macOS Dock with', ev.n, 'commands');
+  } });
+  if (!helper.start()) helper = null;
+}
+
+/* ------------------------------------------------------------------ dock windows: one per display it shows on */
+const docks = new Map();   // display id -> { win, display, shown, pill }
+const CROSS = 620;          // the window's depth from the edge: room for magnification, labels, stacks and menus
+function targetDisplays() {
+  const all = screen.getAllDisplays(), prim = screen.getPrimaryDisplay();
+  if (S.display === 'all') return all;
+  if (Number.isInteger(S.display)) return [all.find(d => d.id === S.display) || prim];
+  return [prim];
+}
+function boundsFor(d) {
+  const b = d.bounds, wa = S.hideMacDock && S.macDockConfirmed ? b : d.workArea;
+  const c = Math.min(CROSS, S.edge === 'bottom' ? wa.height : wa.width);
+  if (S.edge === 'left') return { x: wa.x, y: wa.y, width: c, height: wa.height };
+  if (S.edge === 'right') return { x: wa.x + wa.width - c, y: wa.y, width: c, height: wa.height };
+  return { x: wa.x, y: wa.y + wa.height - c, width: wa.width, height: c };
+}
+function makeDock(d) {
+  const win = new BrowserWindow({ ...boundsFor(d), show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
+    alwaysOnTop: true, skipTaskbar: true, focusable: false, fullscreenable: false, backgroundColor: '#00000000', enableLargerThanScreen: true,
+    // a Dock, not a window: a non-activating panel left out of Mission Control. No frameRate cap anywhere: requestAnimationFrame
+    // runs at the display's own refresh rate (120 Hz ProMotion, 144 to 240 Hz external screens).
+    ...(IS_MAC ? { type: 'panel', hiddenInMissionControl: true } : {}),
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false, spellcheck: false, backgroundThrottling: true } });
+  try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+  try { win.setAlwaysOnTop(true, IS_MAC ? 'dock' : 'floating'); } catch { win.setAlwaysOnTop(true, 'floating'); }
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.loadFile(UI('dock.html'), { query: { display: String(d.id) } });
+  const rec = { win, display: d, shown: true, pill: null };
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); Native.makeDock(win, true); refreshApps('load'); });
+  win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
+  win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
+  docks.set(d.id, rec);
+  return rec;
+}
+function placeDocks() {
+  const want = targetDisplays(), ids = new Set(want.map(d => d.id));
+  for (const [id, r] of docks) if (!ids.has(id)) { try { r.win.destroy(); } catch {} docks.delete(id); }
+  for (const d of want) { const r = docks.get(d.id); if (!r) makeDock(d); else { r.display = d; const b = boundsFor(d); if (JSON.stringify(r.win.getBounds()) !== JSON.stringify(b)) r.win.setBounds(b, false); } }
+  sendZones(true);
+}
+function broadcastDock(ch, p) { for (const r of docks.values()) if (!r.win.isDestroyed()) try { r.win.webContents.send(ch, p); } catch {} }
+const dockFor = (e) => { for (const r of docks.values()) if (!r.win.isDestroyed() && r.win.webContents === e.sender) return r; return null; };
+const anyShown = () => [...docks.values()].some(r => r.shown && r.win.isVisible());
+let hiddenByUser = false;
+function toggleDock() { hiddenByUser = !hiddenByUser; for (const r of docks.values()) { if (hiddenByUser) r.win.hide(); else r.win.showInactive(); } sendZones(true); updateTicks(); }
+let lastZone = '';
+function sendZones(force) {
+  if (!helper) return; const r = docks.get(screen.getPrimaryDisplay().id) || [...docks.values()][0]; if (!r || r.win.isDestroyed()) return;
+  const [winX, winY] = r.win.getPosition(); const on = S.keepClear && !S.autohide && r.win.isVisible() && !!r.pill;
+  const z = Native.zoneFor({ edge: S.edge, winX, winY, pill: r.pill, screen: r.display.bounds });
+  const key = JSON.stringify([z, on]); if (!force && key === lastZone) return; lastZone = key;
+  helper.send({ cmd: 'zone', ...z }); helper.send({ cmd: 'keepclear', on });
+}
+
+/* ------------------------------------------------------------------ running apps, badges and recents, pushed to the docks */
+let lastAppsKey = '', badgeAt = 0, badgesNow = {};
+async function refreshApps(why) {
+  if (!docks.size) return;
+  const list = await Apps.running().catch(() => []);
+  if (Date.now() - badgeAt > 20000 && anyShown()) { badgeAt = Date.now(); badgesNow = await Apps.badges(list.map(a => a.pid)).catch(() => ({})); }
+  const front = list.find(a => a.front);
+  if (front && !S.pinned.includes(front.path) && !S.recentApps.includes(front.path)) { S.recentApps = [front.path, ...S.recentApps].slice(0, 3); save(); }
+  const out = list.map(a => ({ path: a.path, name: a.name, bundleId: a.bundleId, pid: a.pid, front: !!a.front, badge: badgesNow[a.pid] || null }));
+  const key = JSON.stringify(out) + S.recentApps.join();
+  if (key === lastAppsKey && why !== 'load') return; lastAppsKey = key;
+  broadcastDock('apps:update', { running: out, recent: S.recentApps });
+}
+
+/* ------------------------------------------------------------------ widgets: asked for only while a dock is on screen */
+let tickT = null, lastBatt = 0, lastVol = 0, volNow = null, battNow = null, mediaNow = null;
+function osa(script) { return sh('osascript', ['-e', script], { timeout: 2500 }); }
+async function widgetTick(force) {
+  if (!anyShown() || hiddenByUser) return;
+  const w = S.widgets, t = Date.now(), data = {};
+  if (w.battery && IS_MAC && (force || t - lastBatt > 60000)) { lastBatt = t; const o = await sh('pmset', ['-g', 'batt']); if (o) { const m = /(\d+)%;\s*([^;]+);\s*([^\s;]*)/.exec(o); if (m) battNow = { level: +m[1], state: m[2].trim(), remaining: /\d+:\d+/.test(m[3]) ? m[3] : null, source: /AC Power/.test(o) ? 'Power adapter' : 'Battery' }; } }
+  if (w.volume && IS_MAC && (force || t - lastVol > 30000)) { lastVol = t; const v = await osa('output volume of (get volume settings)'); volNow = v == null || v === 'missing value' ? null : +v; }
+  if (w.media && IS_MAC) { const run = await Apps.running(); mediaNow = null; for (const name of ['Spotify', 'Music']) if (run.some(a => a.name === name)) { const info = await osa(`tell application "${name}" to if player state is playing then return (name of current track) & "|" & (artist of current track) & "|playing" else return (name of current track) & "|" & (artist of current track) & "|paused"`); if (info) { const [n, a, st] = info.split('|'); mediaNow = { app: name, name: n, artist: a, playing: st === 'playing' }; break; } } }
+  if (TEST && process.env.YPD_FAKE_WIDGETS) Object.assign(data, JSON.parse(process.env.YPD_FAKE_WIDGETS));
+  else Object.assign(data, { battery: battNow, volume: volNow, media: mediaNow });
+  broadcastDock('widgets:data', data);
+}
+function updateTicks() {
+  const need = anyShown() && !hiddenByUser && (S.widgets.battery || S.widgets.volume || S.widgets.media);
+  if (need && !tickT) { tickT = setInterval(() => widgetTick(false), 5000); widgetTick(true); }
+  else if (!need && tickT) { clearInterval(tickT); tickT = null; }
+  if (anyShown()) refreshApps('shown');
+}
+
+/* ------------------------------------------------------------------ IPC */
+const isApp = Apps.isApp;
+const okPath = (p) => typeof p === 'string' && p.length > 1 && p.length < 2048 && !p.includes('\0');
+ipcMain.handle('settings:get', () => publicSettings());
+ipcMain.handle('settings:set', (_e, p) => { if (!p || typeof p !== 'object') return publicSettings(); const clean = { ...p }; for (const k of Settings.LOCAL) if (k !== 'macDockConfirmed') delete clean[k]; delete clean.macDockBackup; patch(clean); return publicSettings(); });
+ipcMain.handle('settings:reset', () => { const keep = {}; for (const k of Settings.LOCAL) keep[k] = S[k]; const before = S; S = Settings.sanitize(keep); save(); applySettings(before); return publicSettings(); });
+ipcMain.handle('settings:export', async () => {
+  const data = JSON.stringify(Settings.exportSettings(S, app.getVersion()), null, 2);
+  if (TEST) return { ok: true, data };
+  const r = await dialog.showSaveDialog(settingsWin || undefined, { defaultPath: path.join(app.getPath('downloads'), 'YourperDock settings.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return { ok: false }; await fs.promises.writeFile(r.filePath, data); return { ok: true, file: r.filePath };
+});
+ipcMain.handle('settings:import', async (_e, text) => {
+  try {
+    if (typeof text !== 'string') { const r = await dialog.showOpenDialog(settingsWin || undefined, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] }); if (r.canceled || !r.filePaths[0]) return { ok: false }; text = await fs.promises.readFile(r.filePaths[0], 'utf8'); }
+    const before = S; S = Settings.importSettings(S, text); save(); applySettings(before); return { ok: true, settings: publicSettings() };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, fps: Math.round(screen.getPrimaryDisplay().displayFrequency || helperFps || 60), helper: !!helper, displays: screen.getAllDisplays().map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 1}`, primary: d.id === screen.getPrimaryDisplay().id, size: `${d.size.width} x ${d.size.height}`, hz: Math.round(d.displayFrequency || 60) })) }));
+ipcMain.handle('apps:running', () => Apps.running());
+ipcMain.handle('apps:installed', () => Apps.installed());
+ipcMain.handle('apps:icon', (_e, p) => (okPath(p) ? Apps.icon(p, path.join(app.getPath('userData'), 'icons'), app) : null));
+ipcMain.handle('file:icon', async (_e, p) => { if (!okPath(p)) return null; try { const i = await app.getFileIcon(p, { size: 'large' }); return i.isEmpty() ? null : i.toDataURL(); } catch { return null; } });
+ipcMain.handle('stack:list', (_e, p) => (okPath(p) ? Stacks.list(p) : null));
+ipcMain.handle('trash:count', () => Stacks.trashCount());
+ipcMain.on('apps:open', (_e, p) => { if (!okPath(p)) return; if (IS_MAC) execFile('open', ['-a', p], (err) => err && execFile('open', [p], () => {})); else shell.openPath(p); });
+ipcMain.on('apps:toggle', (_e, a) => { if (!a) return; if (helper && Number.isInteger(a.pid)) helper.send({ cmd: 'toggle', pid: a.pid }); else if (IS_MAC && okPath(a.path)) execFile('open', ['-a', a.path], () => {}); });
+ipcMain.on('apps:cycle', (_e, pid, dir) => { if (helper && Number.isInteger(pid)) helper.send({ cmd: 'cycle', pid, dir: dir < 0 ? -1 : 1 }); });
+ipcMain.on('apps:newwin', (_e, a) => { if (!a) return; if (helper && Number.isInteger(a.pid)) helper.send({ cmd: 'newwin', pid: a.pid }); else if (IS_MAC && okPath(a.path)) execFile('open', ['-n', '-a', a.path], () => {}); });
+ipcMain.on('apps:quit', (_e, a) => { if (!a) return; if (Number.isInteger(a.pid) && a.pid > 1) { try { process.kill(a.pid, 'SIGTERM'); } catch {} } });
+ipcMain.on('apps:forcequit', (_e, pid) => { if (Number.isInteger(pid) && pid > 1) { try { process.kill(pid, 'SIGKILL'); } catch {} } });
+ipcMain.on('apps:reveal', (_e, p) => { if (okPath(p)) shell.showItemInFolder(Settings.expand(p)); });
+ipcMain.on('apps:openwith', (_e, p, files) => { if (!isApp(p) || !Array.isArray(files)) return; const fl = files.filter(okPath).slice(0, 50); if (IS_MAC) execFile('open', ['-a', p, ...fl], () => {}); });
+ipcMain.on('file:open', (_e, p) => { if (okPath(p)) shell.openPath(Settings.expand(p)); });
+ipcMain.handle('file:trash', async (_e, files) => { let n = 0; for (const f of (Array.isArray(files) ? files : []).filter(okPath).slice(0, 50)) { try { await shell.trashItem(f); n++; } catch {} } broadcastDock('trash:changed'); return n; });
+ipcMain.on('trash:open', () => { if (IS_MAC) execFile('open', [Stacks.trashDir()], () => {}); });
+ipcMain.handle('trash:empty', async () => { if (!IS_MAC) return false; const r = await osa('tell application "Finder" to empty trash'); broadcastDock('trash:changed'); return r != null; });
+ipcMain.on('widget:volume', (_e, v) => { v = Math.max(0, Math.min(100, Math.round(+v))); if (!Number.isFinite(v)) return; volNow = v; lastVol = Date.now(); if (IS_MAC) osa(`set volume output volume ${v}`); });
+ipcMain.on('widget:media', (_e, cmd) => { if (!IS_MAC || !mediaNow) return; const verb = cmd === 'next' ? 'next track' : cmd === 'prev' ? 'previous track' : 'playpause'; osa(`tell application "${mediaNow.app}" to ${verb}`).then(() => setTimeout(() => widgetTick(true), 400)); });
+ipcMain.on('widget:calendar', () => { if (IS_MAC) execFile('open', ['-a', 'Calendar'], () => {}); });
+ipcMain.handle('widgets:now', () => widgetTick(true));
+// the dock window: only the dock itself catches the pointer, the rest passes through to whatever is behind
+ipcMain.on('dock:hover', (e, over) => { const r = dockFor(e); if (!r) return; try { r.win.setIgnoreMouseEvents(!over, { forward: true }); } catch {} });
+ipcMain.on('dock:rect', (e, pill) => { const r = dockFor(e); if (!r || !pill || !isFinite(pill.l + pill.t + pill.w + pill.h)) return; r.pill = pill; sendZones(); });
+ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown; updateTicks(); sendZones(); });
+ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(true, { forward: true }); } } catch {} });
+ipcMain.handle('dock:pin', (_e, p, index) => { if (!okPath(p)) return S.pinned; const pins = S.pinned.filter(x => x !== p); pins.splice(Number.isInteger(index) ? Math.max(0, Math.min(pins.length, index)) : pins.length, 0, p); patch({ pinned: pins }); return S.pinned; });
+ipcMain.handle('dock:unpin', (_e, p) => { patch({ pinned: S.pinned.filter(x => x !== p) }); return S.pinned; });
+ipcMain.on('open:settings', (_e, sec) => openSettings(sec));
+ipcMain.on('app:quit', () => app.quit());
+ipcMain.on('open:external', (_e, u) => { if (/^https:\/\/(github\.com|getlumen\.info)\//.test(String(u))) shell.openExternal(u); });
+ipcMain.handle('intro:data', () => ({ version: app.getVersion(), fps: Math.round(screen.getPrimaryDisplay().displayFrequency || 60) }));
+ipcMain.on('intro:done', () => { S.introSeen = true; saveNow(); if (introWin && !introWin.isDestroyed()) introWin.destroy(); });
+ipcMain.handle('whatsnew:data', () => WhatsNew.data(app.getVersion()));
+ipcMain.on('whatsnew:done', () => { if (wnWin && !wnWin.isDestroyed()) wnWin.destroy(); });
+ipcMain.on('whatsnew:play', () => playWhatsNew('replay'));
+ipcMain.on('intro:play', () => playIntro('replay'));
+ipcMain.handle('updater:action', (_e, name, arg) => { const a = Updater.actions[name]; return a ? a(arg) : null; });
+ipcMain.on('update:height', (_e, h) => { if (!updWin || updWin.isDestroyed()) return; const b = updWin.getBounds(), H = Math.max(160, Math.min(520, Math.ceil(+h || 300))); if (b.height !== H) updWin.setBounds({ ...b, height: H }, false); });
+ipcMain.handle('macdock:confirm', async () => {
+  if (S.macDockConfirmed) return true;
+  const r = await dialog.showMessageBox(settingsWin || undefined, { type: 'question', buttons: ['Hide it', 'Keep the macOS Dock'], defaultId: 0, cancelId: 1, message: 'Hide the macOS Dock while YourperDock runs?',
+    detail: 'Apple\'s Dock goes away while YourperDock runs. Your own Dock settings are saved first, and they come back exactly as they were when you turn this off or quit YourperDock, and even if YourperDock crashes.' });
+  if (r.response !== 0) { patch({ hideMacDock: false }); return false; }
+  patch({ macDockConfirmed: true, hideMacDock: true }); return true;
+});
+ipcMain.handle('dialog:folder', async () => { const r = await dialog.showOpenDialog(settingsWin || undefined, { properties: ['openDirectory'], defaultPath: os.homedir() }); return r.canceled ? null : r.filePaths[0] || null; });
+ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls: stats.stalls, spawnsMain: stats.spawnsMain }));
+
+/* ------------------------------------------------------------------ windows: Settings, intro, What's new, update card */
+let settingsWin = null, introWin = null, wnWin = null, updWin = null;
+function openSettings(section) {
+  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); if (section) settingsWin.webContents.send('settings:section', section); return settingsWin; }
+  settingsWin = new BrowserWindow({ width: 860, height: 620, minWidth: 760, minHeight: 520, show: false, title: 'YourperDock Settings', backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0c0a' : '#f6f3ed',
+    ...(IS_MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } } : {}),
+    webPreferences: { preload: PRELOAD, contextIsolation: true, spellcheck: false } });
+  settingsWin.loadFile(UI('settings.html'), { query: section ? { s: section } : {} });
+  settingsWin.once('ready-to-show', () => { if (!SELFTEST && !TEST) { settingsWin.show(); settingsWin.focus(); } else settingsWin.showInactive(); });
+  settingsWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('settings', msg); });
+  settingsWin.on('closed', () => (settingsWin = null));
+  return settingsWin;
+}
+function filmWindow(file, query) {
+  const d = screen.getPrimaryDisplay().workArea, w = Math.min(980, d.width - 40), h = Math.min(620, d.height - 40);
+  const win = new BrowserWindow({ width: w, height: h, x: Math.round(d.x + d.width / 2 - w / 2), y: Math.round(d.y + d.height / 2 - h / 2), frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
+    alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#00000000', webPreferences: { preload: PRELOAD, contextIsolation: true } });
+  try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); win.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  win.loadFile(UI(file), { query });
+  win.once('ready-to-show', () => { if (win.isDestroyed()) return; win.show(); if (!TEST) win.focus(); });
+  win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log(file, msg); });
+  // a film can never be left on screen: if the page does not finish on its own, the window goes
+  const guard = setTimeout(() => { if (!win.isDestroyed()) { log(file, 'guard closed the film'); win.destroy(); } }, 120000); guard.unref?.();
+  win.on('closed', () => clearTimeout(guard));
+  return win;
+}
+function playIntro(why) { if (introWin && !introWin.isDestroyed()) { introWin.show(); return; } introWin = filmWindow('intro.html', { why }); introWin.on('closed', () => { introWin = null; S.introSeen = true; saveNow(); }); log('intro: playing', why); }
+function playWhatsNew(why) { if (wnWin && !wnWin.isDestroyed()) { wnWin.show(); return; } S.whatsNewSeen = app.getVersion(); saveNow(); wnWin = filmWindow('whatsnew.html', { why }); wnWin.on('closed', () => (wnWin = null)); log('whatsnew: playing', why); }
+function showCard() {
+  if (updWin && !updWin.isDestroyed()) { if (!updWin.isVisible()) updWin.showInactive(); return; }
+  const d = screen.getPrimaryDisplay().workArea, w = 640, h = 320;
+  updWin = new BrowserWindow({ width: w, height: h, x: Math.round(d.x + d.width / 2 - w / 2), y: d.y + 14, frame: false, transparent: true, hasShadow: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#00000000',
+    webPreferences: { preload: PRELOAD, contextIsolation: true } });
+  try { updWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); updWin.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  updWin.loadFile(UI('update.html')); updWin.once('ready-to-show', () => updWin && !updWin.isDestroyed() && updWin.showInactive()); updWin.on('closed', () => (updWin = null));
+}
+function hideCard() { if (updWin && !updWin.isDestroyed()) updWin.hide(); }
+
+/* ------------------------------------------------------------------ menu-bar icon and shortcuts */
+let tray = null;
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    { label: hiddenByUser ? 'Show YourperDock' : 'Hide YourperDock', accelerator: S.shortcuts.toggle || undefined, click: toggleDock },
+    { label: 'Settings...', accelerator: 'Command+,', click: () => openSettings() },
+    { type: 'separator' },
+    { label: 'Check for Updates...', click: () => Updater.actions.check() },
+    { label: 'What\'s New', click: () => playWhatsNew('menu') },
+    { label: 'Replay the Intro', click: () => playIntro('menu') },
+    { type: 'separator' },
+    { label: 'Quit YourperDock', accelerator: 'Command+Q', click: () => app.quit() },
+  ]);
+}
+function makeTray() {
+  const img = nativeImage.createFromPath(path.join(__dirname, 'assets', 'trayTemplate.png')); if (IS_MAC) img.setTemplateImage(true);
+  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img); tray.setToolTip('YourperDock');
+  tray.on('click', () => tray.popUpContextMenu(trayMenu())); tray.on('right-click', () => tray.popUpContextMenu(trayMenu()));
+}
+function registerShortcuts() {
+  globalShortcut.unregisterAll();
+  const sc = S.shortcuts, reg = (acc, fn) => { if (!acc) return; try { globalShortcut.register(acc, fn) || log('shortcut taken:', acc); } catch (e) { log('shortcut', acc, e.message); } };
+  reg(sc.toggle, toggleDock); reg(sc.settings, () => openSettings());
+  reg(sc.focus, () => { const r = docks.get(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id) || [...docks.values()][0]; if (r) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); r.win.webContents.send('dock:keyfocus'); } });
+}
+
+/* ------------------------------------------------------------------ applying settings */
+function applySettings(before) {
+  before = before || {};
+  nativeTheme.themeSource = S.theme === 'paper' ? 'light' : S.theme === 'ink' ? 'dark' : 'system';
+  if (before.edge !== S.edge || before.display !== S.display || before.hideMacDock !== S.hideMacDock || before.macDockConfirmed !== S.macDockConfirmed) placeDocks();
+  if (JSON.stringify(before.shortcuts) !== JSON.stringify(S.shortcuts)) registerShortcuts();
+  if (before.launchAtLogin !== S.launchAtLogin && IS_MAC && app.isPackaged) try { app.setLoginItemSettings({ openAtLogin: S.launchAtLogin }); } catch {}
+  if (before.hideMacDock !== S.hideMacDock || before.edge !== S.edge || before.macDockConfirmed !== S.macDockConfirmed) syncMacDock().catch(e => log('macdock', e));
+  broadcast('settings:update', publicSettings());
+  updateTicks();
+}
+
+/* ------------------------------------------------------------------ boot */
+if (!TEST && !app.requestSingleInstanceLock()) { app.quit(); }
+else {
+  app.on('second-instance', () => openSettings());
+  if (IS_MAC && app.dock) app.dock.hide();
+  app.on('window-all-closed', () => {});
+  app.on('before-quit', () => cleanExit()); app.on('will-quit', () => cleanExit());
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { cleanExit(); app.exit(0); });
+  app.whenReady().then(async () => {
+    const raw = loadSettings();
+    log('boot', app.getVersion(), process.platform, process.arch, 'electron', process.versions.electron, TEST ? '(test)' : '');
+    startHelper();
+    // a backup left over means the last run ended without putting Apple's Dock back (and the helper could not either)
+    if (S.macDockBackup && !(S.hideMacDock && S.macDockConfirmed)) { log('macdock: restoring a Dock left hidden by the last run'); await macDock.restore().catch(e => log(e)); }
+    nativeTheme.themeSource = S.theme === 'paper' ? 'light' : S.theme === 'ink' ? 'dark' : 'system';
+    makeTray(); placeDocks(); registerShortcuts();
+    screen.on('display-added', placeDocks); screen.on('display-removed', placeDocks); screen.on('display-metrics-changed', placeDocks);
+    try { powerMonitor.on('resume', () => setTimeout(() => macDock.recheck().catch(() => {}), 1500)); powerMonitor.on('unlock-screen', () => setTimeout(() => macDock.recheck().catch(() => {}), 1500)); } catch {}
+    syncMacDock().catch(e => log('macdock', e));
+    Updater.start({ app, log, broadcast, showCard, hideCard, mod: () => ({ ...S.updater, pollSeconds: 1800 }), applyPatch: (p) => { if (p.modules?.updater) patch({ updater: p.modules.updater }); },
+      setTray() {}, fireGlow() {}, notify(title, body) { try { const { Notification } = require('electron'); if (Notification.isSupported() && !TEST) new Notification({ title, body, silent: true }).show(); } catch {} },
+      uiSound() {}, markCleanExit: () => cleanExit(true), whatsNewPending: () => WhatsNew.wantsWhatsNew(app.getVersion(), raw.whatsNewSeen) });
+    // first launch: the intro; after an update: the What's new film (once)
+    if (!SELFTEST && !process.env.YPD_NO_FILMS) {
+      if (!S.introSeen) setTimeout(() => playIntro('first'), 900);
+      else if (WhatsNew.wantsWhatsNew(app.getVersion(), S.whatsNewSeen)) setTimeout(() => playWhatsNew('update'), 2200);
+    }
+    if (SELFTEST === '1') selfTest();
+  });
+}
+
+/* ------------------------------------------------------------------ the release gate's self test (YPD_SELFTEST=1) */
+async function selfTest() {
+  const out = []; const ok = (c, m) => out.push((c ? 'PASS ' : 'FAIL ') + m);
+  const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await new Promise(r => setTimeout(r, 100)); } return false; };
+  try {
+    ok(await until(() => docks.size > 0 && [...docks.values()].every(r => !r.win.webContents.isLoading()), 10000), 'dock window loaded');
+    const r = [...docks.values()][0];
+    ok(await until(async () => (await r.win.webContents.executeJavaScript('document.querySelectorAll("#row .slot").length').catch(() => 0)) > 0, 8000), 'dock shows its items');
+    const sw = openSettings(); ok(await until(() => !sw.webContents.isLoading(), 8000), 'Settings loads');
+    ok(await until(async () => !!(await sw.webContents.executeJavaScript('!!document.querySelector("nav button")').catch(() => false)), 5000), 'Settings draws its sections');
+    sw.destroy();
+    ok(typeof Updater.actions.state === 'function' && !!Updater.actions.state().current, 'updater answers');
+    ok(WhatsNew.WHATS_NEW.items.length > 0, 'What\'s new has items');
+    const helperOk = !IS_MAC || !!helper; ok(helperOk, 'native helper started' + (helper ? '' : ' (not on this OS)'));
+  } catch (e) { ok(false, 'self test crashed: ' + e.message); }
+  const fails = out.filter(l => l.startsWith('FAIL')).length;
+  for (const l of out) log('selftest', l);
+  log(fails ? `selftest FAILED ${fails}` : 'selftest pass');
+  try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
+  cleanExit(); app.exit(fails ? 1 : 0);
+}
+module.exports = { _test: { get S() { return S; }, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch } };

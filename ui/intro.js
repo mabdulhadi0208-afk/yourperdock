@@ -1,0 +1,90 @@
+/* YourperDock's intro: a short film, then a four-step tutorial you can try right there.
+   1. The letterbox opens on ink, a hairline draws, and "YourperDock" rises letter by letter.
+   2. The title lifts away and a dock assembles itself on the hairline, icon by icon, each one dropping in on a spring.
+   3. An unseen pointer sweeps across it: the icons swell and part, with the name rising over each one.
+   4. Three cards: what makes it the perfect dock, and the refresh rate it runs at on this Mac.
+   5. The tutorial: hover the dock to magnify it (it is live), drag to arrange, hold or right-click for more, and where
+      Settings live. Skip or Escape end it at any point. Transform and opacity only; every loop stops when it settles. */
+(() => {
+'use strict';
+const api = window.ypd, M = window.Mag, Y = window.YPD, $ = s => document.querySelector(s);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sp = (() => { const r = M.simulate(M.SPRINGS.pop, 0, 1, 120, 2000), end = (r.settleMs || 900) / 1000, pts = []; for (let i = 0; i <= 40; i++) { const t = end * i / 40, p = r.path.find(q => q[0] >= t) || r.path[r.path.length - 1]; pts.push(i === 40 ? 1 : p[1]); } return `linear(${pts.map(x => +x.toFixed(4)).join(', ')})`; })();
+const timers = []; const at = (ms, fn) => timers.push(setTimeout(fn, reduce ? Math.min(ms, 50) : ms));
+const anim = (el, kf, o) => el.animate(kf, { fill: 'forwards', easing: sp, duration: 700, ...o });
+let ended = false;
+function end() { if (ended) return; ended = true; timers.forEach(clearTimeout); const f = $('#film'); const a = f.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.97)' }], { duration: 380, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); a.onfinish = () => api?.introDone(); setTimeout(() => api?.introDone(), 600); }
+$('#skip').onclick = end; addEventListener('keydown', e => { if (e.key === 'Escape') end(); else if (e.key === 'Enter' && !$('#next').classList.contains('hidden')) $('#next').click(); });
+
+/* the title, letter by letter */
+const word = 'YourperDock'; $('#title').innerHTML = [...word].map((c, i) => i >= 7 ? `<span><em>${c}</em></span>` : `<span>${c}</span>`).join('');
+/* the demo dock: seven calm tiles */
+const TILES = [['#e4ded2', '#15130f', 'F'], ['#15130f', '#f6f3ed', 'S'], ['#1f6b52', '#f6f3ed', 'M'], ['#c9bfae', '#15130f', 'N'], ['#a8323f', '#fcfbf8', 'C'], ['#5fae8f', '#0d0c0a', 'P'], ['#2b2925', '#e4ded2', 'T']];
+const NAMES = ['Finder', 'Safari', 'Messages', 'Notes', 'Calendar', 'Photos', 'Terminal'];
+const dk = $('#dk'); const items = TILES.map(([bg, fg, l], i) => { const d = document.createElement('div'); d.className = 'di' + (i === 1 ? ' front' : ''); d.innerHTML = `<i style="background:${bg};color:${fg}">${l}</i><span class="dot"></span>`; d.style.opacity = '0'; dk.appendChild(d); return { el: d, sp: { v: 1, vel: 0 }, s: 1, mag: true, name: NAMES[i] }; });
+let shelfW = 0, ptr = null, raf = 0, last = 0, geo = false, auto = null, live = false;
+function measure() { const r = dk.getBoundingClientRect(); for (const it of items) { it.cx = r.left + it.el.offsetLeft + it.el.offsetWidth / 2; it.w = it.el.offsetWidth; it.top = r.top + it.el.offsetTop; } geo = true; }
+function frame(ts) {
+  raf = 0; const dt = last ? (ts - last) / 1000 : 1 / 120; last = ts; if (!geo) measure();
+  if (auto) { const t = (ts - auto.t0) / auto.dur; if (t >= 1) { auto = null; ptr = null; } else { const a = items[0].cx - 70, b = items[items.length - 1].cx + 70; ptr = a + (b - a) * (0.5 - 0.5 * Math.cos(Math.PI * t)); } }
+  const r = M.frame(items, ptr, dt, { peak: 1.75, reach: 58 * 3.1 });
+  items.forEach((it, i) => { it.el.style.setProperty('--x', r.off[i].toFixed(2)); it.el.style.setProperty('--s', it.s.toFixed(4)); });
+  if (!shelfW) shelfW = dk.offsetWidth; $('#shelf').style.transform = `scaleX(${(1 + r.E / shelfW).toFixed(4)})`;
+  // the name over the icon nearest the pointer
+  const tip = $('#tipf'); if (ptr != null) { let best = items[0]; for (const it of items) if (Math.abs(it.cx - ptr) < Math.abs(best.cx - ptr)) best = it; const i = items.indexOf(best);
+    if (tip.textContent !== best.name) tip.textContent = best.name; const x = best.cx + r.off[i] - tip.offsetWidth / 2, y = best.top + 58 - 58 * best.s - 40; tip.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`; tip.style.opacity = '1'; }
+  else tip.style.opacity = '0';
+  if (r.moving || auto) raf = requestAnimationFrame(frame); else last = 0;
+}
+const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
+addEventListener('mousemove', e => { if (!live || auto) return; const r = dk.getBoundingClientRect(); const inside = e.clientY > r.top - 90 && e.clientY < r.bottom + 20 && e.clientX > r.left - 40 && e.clientX < r.right + 40; const n = inside ? e.clientX : null; if (n !== ptr) { ptr = n; kick(); } });
+
+/* the cards */
+const CARDS = [['spark', 'Swells on springs', 'Icons grow under your pointer and their neighbours slide aside, with no stepping and nothing to wait for.'],
+  ['stack', 'Stacks that fan out', 'Downloads and any folder, fanned or as a grid. Drag to arrange, drag off to remove, Undo if you change your mind.'],
+  ['edge', 'Anywhere you want it', 'Bottom, left or right, on one display or all. It hides calmly and rises when you reach for it.']];
+$('#cards').innerHTML = CARDS.map(([i, h, p]) => `<div class="card">${Y.ic(i)}<h4>${h}</h4><p>${p}</p></div>`).join('');
+
+/* the tutorial */
+const STEPS = [['Hover', 'Move over the dock', 'It is live: the icons swell under your pointer, the name rises over the one you are on.'],
+  ['Arrange', 'Drag to arrange', 'Drag an icon along the dock and a gap opens where it lands. Drag it away and let go to remove it, with Undo.'],
+  ['More', 'Hold, or right-click', 'Hold an icon for quick actions: Show in Finder, Keep in Dock, Quit. Scroll on a running app to cycle its windows.'],
+  ['Settings', 'Make it yours', 'Size, magnification, position, themes and shortcuts live in Settings, from the dock icon in your menu bar.']];
+let step = -1;
+function showStep(i) {
+  step = i; const t = $('#tut'); t.classList.remove('hidden');
+  $('#tn').textContent = `${i + 1} of ${STEPS.length}`; $('#th').textContent = STEPS[i][1]; $('#tp').textContent = STEPS[i][2];
+  anim(t, [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 640 });
+  document.querySelectorAll('#dots i').forEach((d, k) => d.classList.toggle('on', k === i));
+  $('#next').textContent = i === STEPS.length - 1 ? 'Start using YourperDock' : 'Next';
+  if (i === 0) { live = true; measure(); }
+  if (i === 2) { const it = items[2]; it.el.animate([{ transform: 'translate3d(calc(var(--x,0) * 1px),0,0)' }, { transform: 'translate3d(calc(var(--x,0) * 1px),-14px,0)' }, { transform: 'translate3d(calc(var(--x,0) * 1px),0,0)' }], { duration: 640, easing: sp }); }
+}
+$('#next').onclick = () => { Y.sound('click'); if (step >= STEPS.length - 1) end(); else showStep(step + 1); };
+
+/* the film */
+const bars = [$('#bt'), $('#bb')];
+(async () => {
+  const d = await api?.introData?.() || { fps: 60 };
+  $('#hzt').textContent = `Runs at ${d.fps || 60} Hz on this display, up to 240 Hz`;
+  bars.forEach(b => anim(b, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(.13)' }], { duration: 1100, easing: 'cubic-bezier(.7,0,.2,1)' }));
+  at(500, () => anim($('#hair'), [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 1100, easing: 'cubic-bezier(.6,0,.2,1)' }));
+  at(700, () => anim($('#eyebrow'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 800 }));
+  at(900, () => document.querySelectorAll('#title span').forEach((s, i) => anim(s, [{ opacity: 0, transform: 'translateY(40px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 900, delay: i * 55 })));
+  at(1900, () => anim($('#sub'), [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 800 }));
+  // the title lifts away and the dock assembles itself on the hairline
+  at(3300, () => { for (const el of [$('#title'), $('#sub'), $('#eyebrow')]) anim(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-30px) scale(.97)' }], { duration: 700, easing: 'cubic-bezier(.4,0,.2,1)' });
+    anim($('#hair'), [{ transform: 'scaleX(1)', opacity: 1 }, { transform: 'scaleX(.6)', opacity: 0 }], { duration: 700 });
+    $('#shelf').style.transform = 'scaleX(1)'; anim($('#shelf'), [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 900, delay: 200, fill: 'backwards' }); });
+  at(3700, () => items.forEach((it, i) => { setTimeout(() => { Y.sound('drop'); }, i * 110); it.el.animate([{ opacity: 0, transform: 'translate3d(0,-90px,0) scale(.6)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], { duration: 760, delay: i * 110, easing: sp, fill: 'backwards' }); it.el.style.opacity = '1'; }));
+  at(4900, () => document.querySelectorAll('.dk .dot').forEach((d, i) => { if (i < 4) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, delay: i * 60, fill: 'forwards' }); }));
+  // the sweep: the dock swells and parts under an unseen pointer
+  at(5200, () => { measure(); auto = { t0: performance.now(), dur: 2600 }; kick(); });
+  // the cards and the refresh rate
+  at(8000, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
+  // the tutorial
+  at(11800, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
+  at(12400, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
+})();
+window.__intro = { get step() { return step; }, showStep, end, items };
+})();

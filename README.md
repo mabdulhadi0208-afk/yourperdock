@@ -1,0 +1,71 @@
+# YourperDock
+
+The perfect dock for your Mac, in the family look of Lumen: warm paper or deep ink, one emerald accent, Instrument Serif
+and Geist, hairlines, and Lumen's jelly springs on everything that moves.
+
+**Download:** [YourperDock-mac-arm64.dmg](https://github.com/mabdulhadi0208-afk/yourperdock/releases/latest/download/YourperDock-mac-arm64.dmg)
+(Apple silicon). Open the DMG, drag YourperDock to Applications, and open it from there. It updates itself after that.
+
+## What it does
+
+- **Magnification on springs.** Icons swell under the pointer and their neighbours slide apart, following the cursor
+  continuously. Transform only, no layout per frame, and it runs at your display's own refresh rate (120 Hz on ProMotion,
+  up to 240 Hz on external displays). The physics integrate real elapsed time, so it looks the same at every rate.
+- **Running apps.** A dot under running apps, an emerald bar under the app in front, badge counts from the system, and
+  an icon that hops while its app opens (it swells and fades into the launch). Click a running app to show or hide it,
+  middle-click for a new window, scroll on it to cycle its windows. Up to three recent apps after the running ones.
+- **Drag to arrange.** Live gaps open as you drag; drag off the dock to remove (a poof, and Undo); drop an app from Finder
+  to keep it, a file on an app to open it there, or on the Trash to throw it away.
+- **Stacks.** Downloads and any folder, fanned out on a curve or as a grid, springing out of the icon while the rest of the
+  dock dims and recedes. Scroll on a stack to browse it. The Trash, with Empty Trash.
+- **Placement.** Bottom, left or right; the main display, one display or all of them; size and magnification sliders;
+  a calm auto-hide that rises with a gentle overshoot. Optionally hides the macOS Dock while it runs, and always puts it
+  back exactly as it was: on quit, on a crash or kill (the native helper holds the way back), and on the next start.
+- **Widgets.** Clock (click for a calendar), battery (click for details), volume (scroll to change) and now playing (play,
+  pause, skip). They rest whenever the dock is hidden.
+- **Menus.** Right-click, or press and hold, for Open or Show, Show in Finder, Keep in Dock, Options and Quit, drawn in
+  the Maison style with the flow hover. Right-click the shelf for the dock's own menu.
+- **Keyboard.** Option Command F focuses the dock: arrows move, Return opens, Escape leaves. Option Command D shows or
+  hides it. Shortcuts can be changed in Settings.
+- **Settings.** Calm sections with a sliding selection, the flow hover on every control, a live preview, Paper, Ink and
+  Automatic themes, motion and sound settings, shortcuts, and export and import of every setting.
+- **First launch and updates.** A short intro film where the dock assembles itself, then a four-step tutorial. After each
+  update a What's new film plays once. The updater resumes and retries stalled downloads (from Surge 3.1.3).
+
+## Speed
+
+Everything that moves is transform and opacity. One `requestAnimationFrame` loop drives the dock and stops the moment
+every spring settles: at rest nothing runs, and a hidden dock rests completely. Running apps arrive as events from the
+native helper instead of being polled. Every helper process starts on a worker thread (`lib/procs.js`), and the lag
+watch in `main.js` times every IPC handler and the main event loop.
+
+## Run, test, build
+
+```bash
+npm install
+npm start
+npm test                                                 # everything below, one summary line each
+node test/unit.js                                        # settings, springs at 60/120/240 Hz, Apple's Dock commands, parsing
+node test/macdock.js                                     # Apple's Dock restore with a fake helper, including kill -9 of the app
+node test/updater-stall.js                               # a fake GitHub that stalls, drops, trickles and dies
+xvfb-run -a npx electron test/smoke.js --no-sandbox      # the real app, plus the release gate's self test
+xvfb-run -a npx electron test/dockfeel.js --no-sandbox   # magnification work per frame, layout, menus, drag, stacks, keyboard
+xvfb-run -a npx electron test/lag.js --no-sandbox        # start-up blocks, IPC times, idle CPU, frame work in the real window
+xvfb-run -a npx electron test/flow.js --no-sandbox       # the flow hover clipped and readable, light and dark
+xvfb-run -a npx electron test/whatsnew.js --no-sandbox   # What's new plays once, the intro's tutorial
+SHOTS=/some/dir xvfb-run -a npx electron test/shots.js --no-sandbox   # screenshots, light and dark
+node scripts/icon.js                                     # the icon (needs Playwright's Chromium and Pillow)
+bash native/build.sh                                     # the native helper and window add-on (macOS)
+npx electron-builder --mac dir --arm64
+```
+
+YourperDock starts on Linux too (for tests): the Mac-only parts stay quiet.
+
+## Releasing
+
+Bump `version` in `package.json` (and `package-lock.json`), rewrite `WHATS_NEW` in `lib/whatsnew.js` and
+`RELEASE_NOTES.md`, and push to `main`. `.github/workflows/build.yml` runs `npm test`, builds the native helper, packages
+and signs the app (with the `MAC_CERT_P12` and `MAC_CERT_PASSWORD` secrets when they exist, ad-hoc otherwise), runs the
+release gate (self test, launch, a real self-update swap and relaunch, Apple's Dock restored after `kill -9` and after a
+normal quit) and publishes `YourperDock-mac-arm64.dmg` and `YourperDock-mac-arm64.zip`. The in-app updater downloads
+exactly those names.

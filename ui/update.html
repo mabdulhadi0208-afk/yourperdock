@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>YourperDock update</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<link rel="stylesheet" href="maison.css"><link rel="stylesheet" href="update.css">
+<script src="uisounds.js"></script><script src="flow.js"></script><script src="magnify.js"></script>
+</head><body>
+<div class="card" id="card">
+  <div class="rail">
+    <div class="mark"><svg class="ring" viewBox="0 0 76 76"><circle class="bg" cx="38" cy="38" r="35"/><circle class="fg" id="ring" cx="38" cy="38" r="35"/></svg><img src="../build/icon.png" alt=""><i class="chk" id="chk"></i></div>
+    <div class="vv" id="bigv">1.0</div><span class="ver" id="verified"></span>
+  </div>
+  <div class="side">
+    <div class="top"><span class="eye" id="eye">Software update</span><button class="x flow" id="x" title="Close (Escape)"></button></div>
+    <h1 id="title">Update YourperDock</h1><p id="sub"></p>
+    <div class="tube" id="tube"><span id="from"></span><div class="t"><i id="fill"></i></div><b id="to"></b></div>
+    <div class="dl" id="dl"><div class="pc"><span id="pc">0</span><small>%</small></div><div class="dli"><div class="dlr"><span id="m1"></span><span id="m2"></span></div><div class="dls"><span id="dls"></span><span class="try" id="try"></span></div></div></div>
+    <div class="err" id="err"><span id="ei"></span><div><b id="eh"></b><p id="ep"></p></div></div>
+    <div class="steps" id="steps"><div class="st" data-s="0"><i></i>Download</div><div class="st" data-s="1"><i></i>Verify</div><div class="st" data-s="2"><i></i><span id="s3">Restart</span></div></div>
+    <div class="notes" id="notes"><div class="nh" id="nh">What is new</div><ol id="news"></ol></div>
+    <div class="row"><button class="btn flow" id="later">Later</button><button class="lnk flow" id="skip">Skip this version</button><div class="grow"></div><button class="btn flow" id="web">Download in browser</button><button class="btn pri flow" id="go">Update now</button></div>
+  </div>
+</div>
+<script src="update.js"></script>
+</body></html>

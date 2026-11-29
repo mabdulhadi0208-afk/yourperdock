@@ -1,0 +1,153 @@
+name: Build & Release
+# Every push to main that changes package.json's version builds, gates and publishes YourperDock.
+# Signing: with the secrets MAC_CERT_P12 (base64 .p12) and MAC_CERT_PASSWORD the app is signed with that certificate,
+# so macOS keeps its permissions (Accessibility) across updates. Without them it falls back to ad-hoc signing.
+on:
+  push:
+    branches: [main, 'test/**']
+    paths-ignore: ['README.md', 'CLAUDE.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: release-${{ github.ref }}, cancel-in-progress: false }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb zip unzip >/dev/null
+      - run: npm ci --no-audit --no-fund
+      - name: npm test (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, lag, flow, What's new)
+        run: npm test
+
+  mac:
+    runs-on: macos-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+      - name: Build the native helper and window add-on (universal; a compile failure fails the release)
+        run: |
+          xcrun swiftc --version
+          bash native/build.sh
+          native/bin/ypd-dock --selftest | tee helper-selftest.json
+          grep -q '"ok":true' helper-selftest.json || { echo "::error::ypd-dock selftest failed"; exit 1; }
+          node -e "const a=require('./native/bin/ypd-dockwin.node'); if (typeof a.makeDock!=='function' || a.makeDock(Buffer.alloc(2))!==false) process.exit(1); console.log('dock add-on loads and refuses a bad handle')"
+          printf '{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-run.json; grep -q '"ev":"ready"' helper-run.json && grep -q '"ev":"fullscreen"' helper-run.json || { echo "::error::ypd-dock did not answer"; exit 1; }
+      - name: The helper restores Apple's Dock when its parent dies
+        run: |
+          set -e
+          defaults write com.apple.dock ypd-ci-probe -string before
+          # a parent that hands the helper a guard and is then killed; the helper must run the restore commands
+          ( (printf '{"cmd":"guard","restore":[["write","com.apple.dock","ypd-ci-probe","-string","restored"]]}\n'; sleep 3) | native/bin/ypd-dock > guard.json ) &
+          sleep 1.5; defaults write com.apple.dock ypd-ci-probe -string changed; sleep 3
+          grep -q '"ev":"guarded","n":1\|"n":1,"ev":"guarded"' guard.json || { cat guard.json; echo "::error::the helper did not take the guard"; exit 1; }
+          [ "$(defaults read com.apple.dock ypd-ci-probe)" = restored ] && echo "helper restored the Dock key when stdin closed" || { echo "::error::guard did not run"; exit 1; }
+          defaults delete com.apple.dock ypd-ci-probe
+      - name: Signing identity (certificate if the secrets exist, otherwise ad-hoc)
+        env:
+          P12_BASE64: ${{ secrets.MAC_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          if [ -n "$P12_BASE64" ]; then
+            echo "$P12_BASE64" | base64 --decode > cert.p12
+            security create-keychain -p temp build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p temp build.keychain
+            security import cert.p12 -k build.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple: -s -k temp build.keychain
+            rm -f cert.p12
+            ID=$(security find-identity -v -p codesigning build.keychain | head -1 | sed -E 's/.*"(.*)".*/\1/')
+            echo "SIGN_ID=$ID" >> $GITHUB_ENV; echo "signing with the certificate: $ID"
+          else
+            echo "SIGN_ID=-" >> $GITHUB_ENV; echo "no MAC_CERT_P12 secret: ad-hoc signing"
+          fi
+      - name: Package, sign, zip and DMG
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+        run: |
+          set -e
+          npx electron-builder --mac dir --arm64 --publish never
+          APP=$(ls -d dist/mac*/YourperDock.app | head -1)
+          find "$APP" \( -name "*.node" -o -name "*.dylib" \) -exec codesign --force --sign "$SIGN_ID" {} \;
+          codesign --force --sign "$SIGN_ID" "$APP/Contents/MacOS/ypd-dock"
+          codesign --force --deep --sign "$SIGN_ID" "$APP"
+          codesign --verify --deep --strict "$APP"
+          ( cd "$(dirname "$APP")" && ditto -c -k --sequesterRsrc --keepParent YourperDock.app ../YourperDock-mac-arm64.zip )
+          STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname YourperDock -srcfolder "$STAGE" -ov -format UDZO -imagekey zlib-level=9 -quiet dist/YourperDock-mac-arm64.dmg
+          ls -la dist/*.dmg dist/*.zip
+      - name: Release gate (refuse to publish broken files)
+        run: |
+          set -e
+          APP=$(ls -d dist/mac*/YourperDock.app | head -1)
+          V=$(node -p "require('./package.json').version"); L=~/Library/Logs/YourperDock; S="$HOME/Library/Application Support/YourperDock"
+          codesign --verify --deep --strict "$APP" && echo "signature valid"
+          [ -x "$APP/Contents/MacOS/ypd-dock" ] && echo "helper bundled" || { echo "::error::helper missing"; exit 1; }
+          [ -f "$APP/Contents/Resources/native/ypd-dockwin.node" ] && echo "add-on bundled" || { echo "::error::add-on missing"; exit 1; }
+          for f in main.js preload.js lib/updater.js lib/macdock.js lib/procs.js lib/procwork.js ui/dock.html ui/dock.js ui/magnify.js ui/settings.html ui/intro.html ui/whatsnew.html ui/update.html ui/maison.css fonts/geist.woff2 fonts/instrument-serif.woff2 assets/trayTemplate.png build/icon.png; do
+            npx --yes @electron/asar list "$APP/Contents/Resources/app.asar" | grep -q "/$f$" && echo "bundled $f" || { echo "::error::$f missing from the app"; exit 1; }; done
+          MNT=$(mktemp -d); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" dist/YourperDock-mac-arm64.dmg
+          codesign --verify --deep --strict "$MNT/YourperDock.app" && test -L "$MNT/Applications" && echo "dmg holds a valid app and the Applications shortcut"; hdiutil detach -quiet "$MNT"
+          # 1. the self test, from the packaged app
+          YPD_SELFTEST=1 "$APP/Contents/MacOS/YourperDock" | tee selftest.txt; grep -q "SELFTEST PASS" selftest.txt || { echo "::error::self test failed"; cat $L/yourperdock.log; exit 1; }
+          # 2. install, hide Apple's Dock, launch, update itself (swap and relaunch), stay up
+          BEFORE=$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset); echo "Apple's Dock autohide-delay before: $BEFORE"
+          rm -rf /Applications/YourperDock.app "$L"; ditto "$APP" /Applications/YourperDock.app
+          mkdir -p "$S"; echo '{"introSeen":true,"whatsNewSeen":"'$V'","hideMacDock":true,"macDockConfirmed":true,"widgets":{"clock":true,"battery":true,"volume":true,"media":true}}' > "$S/settings.json"
+          (YPD_SELFTEST=swap /Applications/YourperDock.app/Contents/MacOS/YourperDock >/dev/null 2>&1 &); sleep 4
+          P1=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P1" ] && echo "launched (pid $P1)" || { echo "::error::did not launch"; cat $L/yourperdock.log; exit 1; }
+          [ "$(defaults read com.apple.dock autohide-delay)" = 1000 ] && echo "Apple's Dock is hidden while YourperDock runs" || { echo "::error::Apple's Dock was not hidden"; cat $L/yourperdock.log; exit 1; }
+          sleep 30
+          grep -q "launched OK" $L/update.log && echo "the update swap relaunched the app" || { echo "::error::swap did not relaunch"; cat $L/update.log $L/yourperdock.log; exit 1; }
+          P2=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P2" ] && [ "$P2" != "$P1" ] && echo "new process after the update (pid $P2)" || { echo "::error::no new process"; cat $L/update.log $L/yourperdock.log; exit 1; }
+          sleep 10; kill -0 $P2 && echo "still running 10 s after the update"
+          [ "$(grep -c "boot $V" $L/yourperdock.log)" -ge 2 ] && echo "booted twice, version $V" || { echo "::error::expected two boots"; cat $L/yourperdock.log; exit 1; }
+          grep -E "UNCAUGHT|UNHANDLED" $L/yourperdock.log && { echo "::error::errors in the log"; exit 1; } || echo "no errors in the log"
+          grep -q "helper ready" $L/yourperdock.log && echo "the native helper runs in the packaged app" || { echo "::error::helper did not start"; cat $L/yourperdock.log; exit 1; }
+          grep -E "lag: " $L/yourperdock.log && echo "(lag lines above, for the record)" || echo "no lag lines"
+          # 3. killed the hard way: Apple's Dock must come back
+          kill -9 $P2; sleep 4
+          AFTER=$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset); echo "autohide-delay after kill -9: $AFTER"
+          [ "$AFTER" = "$BEFORE" ] && echo "Apple's Dock restored after a kill -9" || { echo "::error::Apple's Dock stayed hidden after a kill ($AFTER, was $BEFORE)"; cat $L/yourperdock.log; exit 1; }
+          # 4. a normal quit stays quit, and restores too
+          (/Applications/YourperDock.app/Contents/MacOS/YourperDock >/dev/null 2>&1 &); sleep 6
+          P3=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); kill -TERM $P3; sleep 5
+          pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" >/dev/null && { echo "::error::came back after a normal quit"; exit 1; } || echo "a normal quit stays quit"
+          [ "$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset)" = "$BEFORE" ] && echo "Apple's Dock restored after a normal quit" || { echo "::error::not restored after quit"; exit 1; }
+          echo "----- yourperdock.log"; cat $L/yourperdock.log; echo "----- update.log"; cat $L/update.log
+          for f in dist/YourperDock-mac-arm64.dmg dist/YourperDock-mac-arm64.zip; do s=$(stat -f%z "$f"); [ "$s" -gt 50000000 ] && echo "$f $s bytes" || { echo "::error::$f too small ($s)"; exit 1; }; done
+      - id: v
+        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+      - name: Publish the release
+        if: github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=v${{ steps.v.outputs.version }}
+          for f in dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg; do test -s "$f" || { echo "$f missing"; exit 1; }; done
+          if gh release view "$T" >/dev/null 2>&1; then gh release upload "$T" dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg --clobber
+          else gh release create "$T" --draft --target "$GITHUB_SHA" --title "YourperDock ${{ steps.v.outputs.version }}" --notes-file RELEASE_NOTES.md dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg; fi
+          gh release edit "$T" --draft=false --latest
+      - name: Updater contract (what installed copies read)
+        if: github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=v${{ steps.v.outputs.version }}; R=${{ github.repository }}
+          for i in $(seq 1 20); do L=$(curl -sI -o /dev/null -w '%{redirect_url}' "https://github.com/$R/releases/latest"); case "$L" in */tag/$T) break;; esac; sleep 6; done
+          case "$L" in */tag/$T) echo "releases/latest -> $T";; *) echo "::error::releases/latest points at '$L', not $T"; exit 1;; esac
+          for f in YourperDock-mac-arm64.zip YourperDock-mac-arm64.dmg; do
+            want=$(gh release view "$T" --json assets -q ".assets[] | select(.name==\"$f\") | .size")
+            G=$(curl -sL -r 0-0 -o /dev/null -D - "https://github.com/$R/releases/download/$T/$f"); gc=$(echo "$G" | grep -E '^HTTP/' | tail -1 | awk '{print $2}'); gl=$(echo "$G" | grep -i '^content-range:' | tail -1 | sed 's#.*/##' | tr -dc '0-9')
+            [ "$gc" = 206 ] && [ "$gl" = "$want" ] && echo "$f ranged GET 206, $gl bytes" || { echo "::error::$f ranged GET gave $gc / $gl, want 206 / $want"; exit 1; }
+          done
+          curl -sL -o z.zip "https://github.com/$R/releases/download/$T/YourperDock-mac-arm64.zip"
+          unzip -p z.zip YourperDock.app/Contents/Info.plist | grep -A1 CFBundleShortVersionString | grep -q "<string>${T#v}</string>" && echo "zip holds YourperDock.app ${T#v}" || { echo "::error::zip does not hold YourperDock.app ${T#v}"; exit 1; }

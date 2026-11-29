@@ -1,0 +1,39 @@
+# YourperDock: standing rules
+
+YourperDock is an Electron dock for macOS: the perfect dock, in Lumen's Maison look and jelly springs. It replaced Surge's
+dock (Surge is retired) and depends on nothing in Surge. Repo `mabdulhadi0208-afk/yourperdock`, branch `main`. Spell the
+name exactly YourperDock.
+
+- Mac download: https://github.com/mabdulhadi0208-afk/yourperdock/releases/latest/download/YourperDock-mac-arm64.dmg
+
+## Rules (never break these)
+
+1. No emojis anywhere in the app, the README or the release notes. Plain words only (`test/unit.js` checks).
+2. Talk to the owner in Gen Z slang with emojis (chat only, never in the app).
+3. Every update rewrites `WHATS_NEW` in `lib/whatsnew.js` with ONLY that version's changes (set its `version` to the new
+   version), and makes the intro (`ui/intro.js`) and the update card (`ui/update.html`, `ui/update.js`) better than the
+   last version. `test/whatsnew.js` must pass.
+4. Run long commands in the background.
+5. Never commit signing keys, `.p12` files, tokens or other secrets.
+6. Release = bump `version` in `package.json` (and `package-lock.json`), rewrite `RELEASE_NOTES.md` for users, push to `main`.
+7. Motion: transform and opacity only, driven by `requestAnimationFrame` at the display's own rate (never a fixed 16 ms
+   step, never a frame-rate cap, no `--disable-frame-rate-limit`). Springs integrate real elapsed time (`ui/magnify.js`).
+   Every loop stops when it settles; nothing runs at rest or while the dock is hidden. Frame work stays at most 4 ms p95
+   (`test/dockfeel.js`, `test/lag.js`).
+8. Apple's Dock must always come back: on quit, crash, kill and next start (`lib/macdock.js`, the helper's guard,
+   `test/macdock.js`, and the CI release gate).
+9. `npm test` must pass before every release, and look at fresh screenshots (`test/shots.js`), light and dark.
+
+## Code map
+
+- `main.js`: the main process: settings, the dock windows (one per display), the helper, Apple's Dock, widgets data,
+  IPC (timed by the lag watch), the Settings, intro, What's new and update card windows, the menu-bar icon, shortcuts,
+  and the release gate's self test (`YPD_SELFTEST=1`).
+- `preload.js`: the only bridge (`window.ypd`).
+- `lib/`: `settings.js` (defaults, sanitize, export and import), `macdock.js`, `native.js` (helper and add-on),
+  `apps.js` (running apps, icons, badges), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`.
+- `ui/`: `dock.html/.css/.js` (the dock), `magnify.js` (springs and magnification, shared with the tests),
+  `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
+- `native/`: `ypd-dock.swift` (the helper: fullscreen, app events, keep windows clear, window actions, the Dock guard),
+  `dockwin.mm` (window add-on), `build.sh`.
+- `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.

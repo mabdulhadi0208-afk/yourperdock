@@ -1,0 +1,9 @@
+node_modules
+dist/
+native/bin/
+native/build/
+*.p12
+*.pem
+*.key
+.env
+.DS_Store

@@ -1,0 +1,56 @@
+{
+  "name": "yourperdock",
+  "productName": "YourperDock",
+  "version": "1.0.0",
+  "description": "YourperDock: the perfect dock for your Mac, with Lumen's springs and Maison look.",
+  "main": "main.js",
+  "author": "YourperDock",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "shots": "node test/run.js shots",
+    "icon": "node scripts/icon.js",
+    "build": "electron-builder --mac dmg zip"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.0.0",
+    "node-api-headers": "^1.9.0"
+  },
+  "build": {
+    "appId": "app.yourperdock",
+    "productName": "YourperDock",
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": ["dmg", "zip"],
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSAppleEventsUsageDescription": "YourperDock controls the volume and Music or Spotify from its widgets, and empties the Trash when you ask it to."
+      },
+      "hardenedRuntime": false,
+      "identity": null,
+      "icon": "build/icon.icns",
+      "extraFiles": [{ "from": "native/bin/ypd-dock", "to": "MacOS/ypd-dock" }],
+      "extraResources": [{ "from": "native/bin/ypd-dockwin.node", "to": "native/ypd-dockwin.node" }]
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "lib/**",
+      "ui/**",
+      "fonts/**",
+      "assets/**",
+      "build/icon.png"
+    ],
+    "dmg": {
+      "title": "YourperDock",
+      "window": { "width": 540, "height": 380 },
+      "contents": [{ "x": 140, "y": 190 }, { "x": 400, "y": 190, "type": "link", "path": "/Applications" }],
+      "icon": "build/icon.icns"
+    },
+    "npmRebuild": false,
+    "artifactName": "${productName}-mac-${arch}.${ext}"
+  }
+}
