@@ -69,7 +69,8 @@ async function run(theme, edge) {
   w.webContents.sendInputEvent({ type: 'mouseMove', x: edge === 'left' ? W - 5 : 5, y: 5 }); await wait(1300);
   const rest = await js(`({rest:__ypd.items.every(i=>Math.abs((i.s||1)-1)<.001),raf:__ypd.raf})`);
   ok(rest.rest && !rest.raf, `${tag}: every icon settles back and the frame loop stops (raf ${rest.raf})`);
-  const idle = await js(`new Promise(r=>{let c=0;const o=new MutationObserver(()=>c++);o.observe(document.body,{attributes:true,subtree:true,childList:true});let f=0;const cnt=()=>{f++;};const id=requestAnimationFrame(function q(){cnt();if(f<0)requestAnimationFrame(q)});setTimeout(()=>{o.disconnect();r(c)},1500)})`);
+  // the clock widget repaints on the minute: the 1.5 s quiet window never straddles a minute boundary
+  const idle = await js(`new Promise(w0=>{const n=new Date(),left=60000-(n.getSeconds()*1000+n.getMilliseconds());setTimeout(w0,left<2000?left+200:0)}).then(()=>new Promise(r=>{let c=0;const o=new MutationObserver(()=>c++);o.observe(document.body,{attributes:true,subtree:true,childList:true});let f=0;const cnt=()=>{f++;};const id=requestAnimationFrame(function q(){cnt();if(f<0)requestAnimationFrame(q)});setTimeout(()=>{o.disconnect();r(c)},1500)}))`);
   ok(idle === 0, `${tag}: nothing changes at rest (${idle} DOM writes in 1.5 s)`);
   if (theme === 'light' && edge === 'bottom' || theme === 'dark' && edge === 'bottom') {
     const at = (i) => ({ x: Math.round(pos[i][0]), y: Math.round(pos[i][1]) });

@@ -104,7 +104,8 @@ async function run(theme) {
   await js(`window.dispatchEvent(new DragEvent('dragleave',{bubbles:true}))`); await wait(1400);
   const rest = await js(`({raf:__ypd.raf, dropon:!!document.querySelector('.dropon'), still:__ypd.items.every(i=>Math.abs((i.s||1)-1)<.001)})`);
   ok(!rest.raf && !rest.dropon && rest.still, `${theme}: after the drag leaves everything settles and the loop stops (${JSON.stringify(rest)})`);
-  const idle = await js(`new Promise(r=>{let c=0;const o=new MutationObserver(()=>c++);o.observe(document.body,{attributes:true,subtree:true,childList:true});setTimeout(()=>{o.disconnect();r(c)},1500)})`);
+  // the clock widget repaints on the minute: the 1.5 s quiet window never straddles a minute boundary
+  const idle = await js(`new Promise(w0=>{const n=new Date(),left=60000-(n.getSeconds()*1000+n.getMilliseconds());setTimeout(w0,left<2000?left+200:0)}).then(()=>new Promise(r=>{let c=0;const o=new MutationObserver(()=>c++);o.observe(document.body,{attributes:true,subtree:true,childList:true});setTimeout(()=>{o.disconnect();r(c)},1500)}))`);
   ok(idle === 0, `${theme}: nothing changes at rest (${idle} DOM writes in 1.5 s)`);
   // Options, Open at Login (Mail is a login item in the sample)
   const mail = await js(center('.slot.app[data-path$="Mail.app"]')).catch(async e => { log('slots: ' + await js(`[...document.querySelectorAll('.slot')].map(s=>s.className+' '+(s.dataset.path||'')).join(' | ')`)); throw e; });
