@@ -1,3 +1,9 @@
+## YourperDock 1.2.2: stays open on macOS 27
+
+- Fixes a crash about a second after launch on macOS 27, set off by the file icons in your stacks (the Downloads stack is there by default)
+- Files in stacks now show as calm paper tiles with their type, and pictures show their own thumbnail
+- The lid fold from 1.2 is waiting in Settings, Look and motion, Lid
+
 ## YourperDock 1.2.1: opens on every Mac
 
 - YourperDock opens again on the newest macOS, where 1.2.0 and earlier could close right after starting: it now runs on a much newer engine, the same one Lumen uses

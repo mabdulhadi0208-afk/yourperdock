@@ -142,3 +142,7 @@ html,body{height:100%;overflow:hidden;background:transparent;-webkit-user-select
 @keyframes fresh{from{opacity:0;transform:scale(.4)}}
 @media (prefers-reduced-motion:reduce){#ctx.anim,#ctx.anim>*,.slot.fresh .lift,.ghost{animation:none!important}.dot,.cell i,.vbar i{transition:none!important}}
 body.still #ctx.anim,body.still #ctx.anim>*,body.still .slot.fresh .lift,body.still .ghost{animation:none!important}
+
+/* 1.2.2: file tiles when there is no icon */
+.ftile{position:relative;border-radius:10px;background-color:var(--m-bg3);box-shadow:inset 0 0 0 1px var(--m-line,rgba(13,12,10,.12))}
+.ftile:not([style*="url"])::after{content:attr(data-ext);position:absolute;left:0;right:0;bottom:16%;text-align:center;font:600 10px/1 var(--m-font);letter-spacing:.06em;color:var(--m-acc-ink,#1f6b52)}

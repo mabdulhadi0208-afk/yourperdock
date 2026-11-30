@@ -522,6 +522,8 @@ function paintStack(it) {
   const is = lift.querySelectorAll('.pile i'); top.forEach((x, i) => fileIcon(x.path).then(u => { if (u && is[i]) is[i].style.backgroundImage = `url("${u}")`; }));
 }
 const fileIcons = new Map();
+// 1.2.2: a file with no icon (macOS never asks for one any more) gets a calm paper tile with its extension
+function fileTile(el, p) { if (!el) return; const m = String(p).match(/\.([a-z0-9]{1,5})$/i); el.dataset.ext = m ? m[1].toUpperCase() : (/\/[^./]+$/.test(String(p)) ? 'DIR' : 'FILE'); el.classList.add('ftile'); }
 function fileIcon(p) { if (fileIcons.has(p)) return fileIcons.get(p); const j = api ? api.fileIcon(p) : Promise.resolve(null); fileIcons.set(p, j); return j; }
 function toggleStack(it) { if (openPop && openPop.it === it) closePop(); else openStack(it); }
 async function openStack(it) {
@@ -543,7 +545,7 @@ function renderFan() {
   const box = $('#fan'), { it, d } = openPop; box.innerHTML = '';
   const list = d.items.slice(fanStart, fanStart + FAN_N); fanEls = [];
   list.forEach((x, i) => { const n = document.createElement('div'); n.className = 'fi'; n.innerHTML = `<i class="fic"></i><span>${Y.esc(x.name)}</span>`;
-    n.onclick = () => { api?.openFile(x.path); closePop(); }; box.appendChild(n); fileIcon(x.path).then(u => { if (u) n.firstChild.style.backgroundImage = `url("${u}")`; });
+    n.onclick = () => { api?.openFile(x.path); closePop(); }; box.appendChild(n); fileTile(n.firstChild, x.path); fileIcon(x.path).then(u => { if (u) n.firstChild.style.backgroundImage = `url("${u}")`; });
     fanEls.push({ el: n, sp: { v: 0, vel: 0 }, i, w: 0 }); });
   if (d.items.length > FAN_N) { const m = document.createElement('div'); m.className = 'fi more'; m.innerHTML = `<button class="btn flow">${fanStart + FAN_N < d.items.length ? 'Scroll for more, or open in Finder' : 'Open in Finder'}</button>`; m.onclick = () => { api?.openFile(d.path); closePop(); }; box.appendChild(m); fanEls.push({ el: m, sp: { v: 0, vel: 0 }, i: list.length, more: true }); }
   for (const f of fanEls) f.w = f.el.offsetWidth;
@@ -575,7 +577,7 @@ function openGrid(it, d) {
   const g = $('#grid'); openPop = { kind: 'grid', it, d };
   g.innerHTML = `<h3><span>${Y.esc(d.name || it.name)}</span><small>${d.items.length ? `${d.total || d.items.length} item${(d.total || d.items.length) === 1 ? '' : 's'}` : ''}</small></h3><div class="gl">${d.items.length ? d.items.map((x, i) => `<div class="gi flow" data-i="${i}" style="--i:${i}"><i class="fic"></i><span>${Y.esc(x.name)}</span></div>`).join('') : `<div class="empty">${d.error === 'perm' ? 'macOS has not let YourperDock look in this folder yet.' : 'Nothing here yet.'}</div>`}</div><div class="foot"><span></span><button class="btn flow">Open in Finder</button></div>`;
   g.querySelector('.foot .btn').onclick = () => { api?.openFile(d.path); closePop(); };
-  g.querySelectorAll('.gi').forEach(n => { const x = d.items[+n.dataset.i]; n.onclick = () => { api?.openFile(x.path); closePop(); }; fileIcon(x.path).then(u => { if (u) n.firstChild.style.backgroundImage = `url("${u}")`; }); });
+  g.querySelectorAll('.gi').forEach(n => { const x = d.items[+n.dataset.i]; n.onclick = () => { api?.openFile(x.path); closePop(); }; fileTile(n.firstChild, x.path); fileIcon(x.path).then(u => { if (u) n.firstChild.style.backgroundImage = `url("${u}")`; }); });
   g.className = 'pop on'; placeNear(g, it, 18);
   const ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim();
   const origin = EDGE() === 'bottom' ? '50% 100%' : EDGE() === 'left' ? '0 50%' : '100% 50%'; g.style.transformOrigin = origin;

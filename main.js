@@ -246,7 +246,15 @@ ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process
 ipcMain.handle('apps:running', () => Apps.running());
 ipcMain.handle('apps:installed', () => Apps.installed());
 ipcMain.handle('apps:icon', (_e, p) => (okPath(p) ? Apps.icon(p, path.join(app.getPath('userData'), 'icons'), app) : null));
-ipcMain.handle('file:icon', async (_e, p) => { if (!okPath(p)) return null; try { const i = await app.getFileIcon(p, { size: 'large' }); return i.isEmpty() ? null : i.toDataURL(); } catch { return null; } });
+const THUMB_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+async function imageThumb(p) {
+  const type = THUMB_EXT[path.extname(String(p)).toLowerCase()]; if (!type) return null;
+  try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 4 * 1024 * 1024) return null; return `data:${type};base64,${(await fs.promises.readFile(p)).toString('base64')}`; } catch { return null; }
+}
+// 1.2.2: never on macOS. app.getFileIcon asks AppKit for the icon from Chromium's thread pool, and on macOS 27 that
+// trips a hard crash a second after launch (the Downloads stack asks for its icons at once). The dock draws its own file
+// tiles instead (ui/dock.js fileTile), and pictures show their own thumbnail.
+ipcMain.handle('file:icon', async (_e, p) => { if (!okPath(p)) return null; if (IS_MAC) return imageThumb(p); try { const i = await app.getFileIcon(p, { size: 'large' }); return i.isEmpty() ? null : i.toDataURL(); } catch { return null; } });
 ipcMain.handle('stack:list', (_e, p) => (okPath(p) ? Stacks.list(p) : null));
 ipcMain.handle('trash:count', () => Stacks.trashCount());
 ipcMain.on('apps:open', (_e, p) => { if (!okPath(p)) return; if (IS_MAC) execFile('open', ['-a', p], (err) => err && execFile('open', [p], () => {})); else shell.openPath(p); });
