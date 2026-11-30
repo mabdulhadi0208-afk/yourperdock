@@ -1,4 +1,6 @@
-// A stand-in for native/ypd-dock that speaks the same JSON-lines protocol (protocol 5), for tests on any OS.
+// A stand-in for native/ypd-dock that speaks the same JSON-lines protocol (protocol 6), for tests on any OS.
+// 1.4: {"cmd":"lidfx"} answers whether the glass fold can play (YPD_FAKE_CAPTURE=none: no Screen Recording, until a
+// grant); preview answers ok or not; fake:capture flips the permission; fake:lidprobe sends a candidates list.
 // 1.3: {"cmd":"haptic","kind":...} is only recorded (the log is how tests see which taps fired); {"cmd":"edges"} is
 // kept, and {"cmd":"fake:edge","id":N} answers {"ev":"edge","id":N} only while that dock's edge is watched.
 // 1.2: the lid. {"cmd":"lid","on":true} answers supported (angle 120) unless YPD_FAKE_LID=none (a Mac without the
@@ -13,7 +15,7 @@ const fs = require('fs');
 const LOG = process.env.YPD_FAKE_LOG || '/tmp/ypd-fake-helper.log';
 const rec = (o) => { try { fs.appendFileSync(LOG, JSON.stringify(o) + '\n'); } catch {} };
 const emit = (o) => { try { process.stdout.write(JSON.stringify(o) + '\n'); } catch {} };
-let edges = [], guard = [], spacesOn = false, cur = 11, zones = [], lidOn = false, LID = process.env.YPD_FAKE_LID !== 'none';
+let capture = process.env.YPD_FAKE_CAPTURE !== 'none', noWhy = 'permission', fxOn = false, edges = [], guard = [], spacesOn = false, cur = 11, zones = [], lidOn = false, LID = process.env.YPD_FAKE_LID !== 'none';
 const SP = [{ id: 11, full: false }, { id: 12, full: false }, { id: 19, full: true }, { id: 13, full: false }];
 const spaces = () => { if (process.env.YPD_FAKE_SPACES === 'none') return { ev: 'spaces', ok: false, why: 'unreadable' }; let n = 0;
   return { ev: 'spaces', ok: true, switch: 'number', displays: [{ display: 'Main', spaces: SP.map(s => ({ id: s.id, n: s.full ? 0 : ++n, full: s.full, current: s.id === cur })) }] }; };
@@ -40,6 +42,12 @@ process.stdin.on('data', (d) => {
     else if (o.cmd === 'fake:lid') { if (lidOn) emit({ ev: 'lid', supported: true, angle: o.angle }); }
     else if (o.cmd === 'fake:lidclose') { if (lidOn) emit({ ev: 'lidclose', why: 'clamshell' }); }
     else if (o.cmd === 'fake:lidwake') { if (lidOn) emit({ ev: 'lidwake', why: 'screens' }); }
+    // 1.4: the glass fold. YPD_FAKE_CAPTURE=none: Screen Recording is not allowed (grant allows it, like the user would)
+    else if (o.cmd === 'lidfx') { if (typeof o.on === 'boolean') fxOn = o.on; if (o.grant && noWhy === 'permission') capture = true;
+      if (o.preview) emit(capture ? { ev: 'lidfx', state: 'preview', ok: true } : { ev: 'lidfx', state: 'preview', ok: false, why: noWhy });
+      else emit({ ev: 'lidfx', native: capture, why: capture ? '' : noWhy, sensor: LID }); }
+    else if (o.cmd === 'fake:capture') { capture = !!o.ok; noWhy = o.why || 'permission'; emit({ ev: 'lidfx', native: capture, why: capture ? '' : noWhy, sensor: LID }); }   // why: permission, os or screen
+    else if (o.cmd === 'fake:lidprobe') emit({ ev: 'lidprobe', candidates: [{ product: 0x8104, page: 32, usage: 138, report: 1, angle: 118, ok: true }, { product: 0x8340, page: 32, usage: 115 }], report: 1 });
     else if (o.cmd === 'haptic') { /* recorded above; a real Mac taps the trackpad */ }
     else if (o.cmd === 'edges') { edges = Array.isArray(o.rects) ? o.rects : []; }
     else if (o.cmd === 'fake:edge') { if (edges.some(r => r.id === o.id)) emit({ ev: 'edge', id: o.id }); }
@@ -49,5 +57,5 @@ process.stdin.on('data', (d) => {
 process.stdin.on('end', () => restore('eof'));
 process.stdin.on('error', () => restore('eof'));
 process.on('SIGTERM', () => restore('signal'));
-emit({ ev: 'ready', ax: false, protocol: Number(process.env.YPD_FAKE_PROTOCOL) || 5, fps: 120, spaces: true, lid: true });
+emit({ ev: 'ready', ax: false, lidfx: true, protocol: Number(process.env.YPD_FAKE_PROTOCOL) || 6, fps: 120, spaces: true, lid: true });
 emit({ ev: 'fullscreen', on: false });

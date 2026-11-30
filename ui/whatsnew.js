@@ -1,5 +1,5 @@
-/* 1.3: under the version a small dock plays the release once: it swells in a wave with a ripple for each haptic tap,
-   slides away 0.2 s after the (unseen) pointer leaves, and rises again from the edge.
+/* 1.4: under the version a small dock plays the release once: it swells in a wave, then the glass fold: it tilts back
+   about its bottom edge and darkens from the top, then clears.
    YourperDock's What's new film: it plays once after an update. The letterbox opens, the version number arrives at
    monument size, and this version's changes (WHATS_NEW in lib/whatsnew.js, only this version's) rise in one by one. */
 (() => {
@@ -34,8 +34,11 @@
       c.style.transform = `translate3d(${(r.left - f.left).toFixed(0)}px,${(top - f.top - 36).toFixed(0)}px,0)`; c.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: ms }).onfinish = () => c.remove(); };
     setTimeout(() => anim(wdk, [{ opacity: 0, transform: 'translateY(30px)' }, { opacity: 1, transform: 'none' }], { duration: 800 }), 1200);
     setTimeout(() => tiles.forEach((t, i) => { const k = 1.55; t.animate([{ transform: 'none' }, { transform: `translateY(-4px) scale(${k})`, offset: .5 }, { transform: 'none' }], { duration: 760, delay: i * 120, easing: 'cubic-bezier(.3,0,.2,1)' }); setTimeout(() => ripple(t), i * 120 + 300); }), 2300);
-    setTimeout(() => { cap('Leaves after 0.2 s', wdk, 1500); wdk.animate([{ transform: 'none' }, { transform: 'translateY(90px)' }], { duration: 520, delay: 200, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); }, 3600);
-    setTimeout(() => { cap('Back the instant you touch the edge', wdk, 1800); wdk.animate([{ transform: 'translateY(90px)' }, { transform: 'none' }], { duration: 560, easing: sp, fill: 'forwards' }); setTimeout(() => ripple(tiles[2]), 380); }, 5000);
+    // 1.4: the glass fold, on the small dock: it tilts back about its bottom edge, darkens from the top, and clears again
+    setTimeout(() => { cap('The glass tilts, your desktop stays', wdk, 2200); wdk.style.transformOrigin = '50% 100%';
+      wdk.animate([{ transform: 'perspective(500px) rotateX(0deg)' }, { transform: 'perspective(500px) rotateX(48deg)', offset: .45 }, { transform: 'perspective(500px) rotateX(48deg)', offset: .6 }, { transform: 'perspective(500px) rotateX(0deg)' }], { duration: 2000, easing: 'cubic-bezier(.45,0,.2,1)' });
+      const sh = document.createElement('span'); sh.className = 'glass14'; sh.style.borderRadius = '18px'; wdk.appendChild(sh);
+      sh.animate([{ opacity: 0 }, { opacity: 1, offset: .45 }, { opacity: 1, offset: .6 }, { opacity: 0 }], { duration: 2000 }).onfinish = () => sh.remove(); }, 3700);
   })();
   window.__wn = { end };
 })();

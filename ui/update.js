@@ -1,4 +1,5 @@
-/* 1.3: under the version, a small shelf swells in one wave as the card arrives (the dock's own magnification, played once),
+/* 1.4: the card tilts up into place like a lid opening, clearing from dark glass.
+   1.3: under the version, a small shelf swells in one wave as the card arrives (the dock's own magnification, played once),
    and the card settles with a calm spring when the update is ready to install.
    1.2: the card unfolds from a hinge line when it arrives and folds shut as YourperDock restarts, like the lid fold.
    1.1: the version in the rail flips to the new one (the old number lifts away, the new one rises in on a spring) and the
@@ -14,7 +15,10 @@ $('#x').innerHTML = Y.ic('x'); $('#ei').innerHTML = Y.ic('alert'); $('#chk').inn
 document.querySelectorAll('.st i').forEach(d => d.innerHTML = Y.ic('check'));
 // 1.2: the card unfolds from a hinge line as it arrives, like the lid fold opening, and folds shut on the last beat of a restart
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
-$('#card').animate(RM ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-10px) scaleY(.08)' }, { opacity: 1, offset: .3 }, { opacity: 1, transform: 'none' }], { duration: RM ? 300 : 760, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+// 1.4: the card tilts up into place about its top edge, like a lid opening, and clears from dark glass as it comes
+$('#card').style.transformOrigin = '50% 0';
+$('#card').animate(RM ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'perspective(900px) rotateX(-58deg)' }, { opacity: 1, offset: .35 }, { opacity: 1, transform: 'perspective(900px) rotateX(0deg)' }], { duration: RM ? 300 : 820, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+if (!RM) { const g = document.createElement('i'); g.className = 'glass'; $('#card').appendChild(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, delay: 120, easing: 'cubic-bezier(.3,0,.2,1)', fill: 'forwards' }).onfinish = () => g.remove(); }
 // 1.3: the mini shelf's wave, once, on the dock's magnification curve (transform and opacity only)
 if (!RM) { const tiles = [...document.querySelectorAll('#mini i')], ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out';
   tiles.forEach((t, i) => { const k = 1 + 0.6 * Math.max(0, 1 - Math.abs(i - 2) / 2.2); t.animate([{ transform: 'none' }, { transform: `translateY(${(-(k - 1) * 6).toFixed(1)}px) scale(${k.toFixed(3)})`, offset: .45 }, { transform: 'none' }], { duration: 900, delay: 520 + i * 70, easing: 'cubic-bezier(.3,0,.2,1)' }); void ease; });

@@ -24,15 +24,23 @@
 //      {"cmd":"lid","on":true}                          1.2: read the hinge angle (on) or stop reading it (off)
 //      {"cmd":"haptic","kind":"alignment"}              1.3: a Force Touch trackpad tap: alignment, level or generic
 //                                                       (macOS plays it only while a finger is on the trackpad)
+//      {"cmd":"lidfx","on":true}                        1.4: the glass fold on (needs the lid command on too); answers lidfx
+//      {"cmd":"lidfx","preview":true}                   1.4: play a whole close and open on the real overlay (Settings, Preview)
+//      {"cmd":"lidfx","grant":true}                     1.4: ask macOS for Screen Recording (adds YourperDock to the list)
 //      {"cmd":"edges","rects":[{"id":1,"edge":"bottom","x":0,"y":0,"w":1512,"h":982}]}
 //                                                       1.3: the displays whose dock is hidden; an empty list stops watching
-// Out: {"ev":"ready","ax":true,"protocol":5,"fps":120,"spaces":true,"lid":true}   ("lid": this helper knows the lid command)
+// Out: {"ev":"ready","ax":true,"protocol":6,"fps":120,"spaces":true,"lid":true,"lidfx":true}
 //      {"ev":"fullscreen","on":true}  {"ev":"apps","why":"launch"}  {"ev":"guarded","n":10}  {"ev":"ax","on":false}
 //      {"ev":"spaces","ok":true,"displays":[{"display":"Main","spaces":[{"id":4,"n":1,"full":false,"current":true}]}],"switch":"number"}
 //      {"ev":"spacego","ok":false,"why":"ax"}       {"ev":"filedrag","id":1}  ({"id":null} when it leaves or ends)
 //      {"ev":"lid","supported":true,"angle":104}    1.2: each new hinge angle ({"supported":false} on a Mac without the sensor)
 //      {"ev":"lidclose","why":"clamshell"}           {"ev":"lidwake","why":"screens"}   the real close, and the wake after it
 //      {"ev":"edge","id":1}                          1.3: the pointer touched the edge of a display whose dock is hidden
+//      {"ev":"lidfx","native":true,"why":"","sensor":true}   1.4: can the glass fold play (why: os, screen, permission)
+//      {"ev":"lidfx","state":"start","mode":"glass"}  1.4: start (mode ink: YourperDock plays the 1.2 fold), cancel, end,
+//                                                       unfold (no sensor, on wake), preview (ok true or false)
+//      {"ev":"lidprobe","candidates":[{"product":33028,"page":32,"usage":138,"report":1,"angle":118,"ok":true}]}
+//                                                       1.4: every sensor-page device looked at, for the log
 //
 // Why file drags need the helper: the dock window lets the pointer through to the apps behind it except while the pointer
 // is over the dock, and Electron only learns that from forwarded mouse moves. During a drag from Finder macOS sends no
@@ -45,7 +53,7 @@
 // hidden by auto-hide) one that wakes when the mouse moves, to bring the dock back from the edge.
 // "fps" is the main screen's maximumFramesPerSecond, for Settings; nothing here is paced by it.
 //
-// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":4,"fps":N,"spaces":{...},"lid":{...},"checks":{...}}
+// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":6,"fps":N,"spaces":{...},"lid":{...},"checks":{...}}
 //      and exit 0 when every built-in check passes (exit 1 otherwise)
 import AppKit
 import ApplicationServices
@@ -53,8 +61,11 @@ import CoreGraphics
 import Foundation
 import IOKit
 import IOKit.hid
+import QuartzCore
+import CoreImage
+import ScreenCaptureKit   // weak-linked (native/build.sh); used only on macOS 14 or later
 
-let PROTOCOL = 5
+let PROTOCOL = 6
 func emit(_ obj: [String: Any]) {
     guard JSONSerialization.isValidJSONObject(obj), let d = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
     var bytes = [UInt8](d); bytes.append(10)
@@ -465,19 +476,13 @@ func watchEdges(_ on: Bool) {
 
 // MARK: - the lid angle (1.2)
 
-// Apple silicon MacBooks have a hinge sensor that shows up as a HID device: Apple's vendor ID, product 0x8104, usage page
+// Apple silicon MacBooks have a hinge sensor that shows up as a HID device: Apple's vendor ID, product 0x8104 (1.4: any product), usage page
 // 0x0020 (Sensor), usage 0x008A (Orientation). Its feature report 1 carries the angle in degrees as a little-endian 16-bit
 // number after the report ID (the layout the open-source LidAngleSensor tool found; Apple does not document it, so every
 // read is checked and anything odd means "unsupported"). Desktop Macs, Intel Macs and MacBooks without the sensor answer
 // "unsupported" and nothing here runs. It polls only while YourperDock asks (Settings, Lid animation): 4 times a second at
 // rest, 15 while the lid is under 110 degrees, and at the display's rate while the angle is moving.
-let LID_VENDOR = 0x05AC, LID_PRODUCT = 0x8104, LID_USAGE_PAGE = 0x0020, LID_USAGE = 0x008A
-// the angle from a feature report (pure, checked by the self test): report ID first, then the angle, low byte first
-func lidAngle(_ b: [UInt8], _ n: Int) -> Int? {
-    guard n >= 3, b.count >= 3 else { return nil }
-    let a = Int(UInt16(b[1]) | (UInt16(b[2]) << 8))
-    return a <= 360 ? a : nil
-}
+// (1.4: the constants and lidAngle moved down to lidOpen, which now matches any product on the Sensor page)
 // seconds until the next read (pure): fast while it moves, a little faster near closed, slow at rest
 func lidInterval(angle: Int, movedAgo: Double, fps: Int) -> Double {
     if movedAgo < 1.0 { return 1.0 / Double(max(30, min(240, fps))) }
@@ -493,31 +498,73 @@ var lidMovedAt = -100.0
 var lidFails = 0
 var lidSupportedOnce = false
 
-func lidReport(_ d: IOHIDDevice) -> Int? {
-    var buf = [UInt8](repeating: 0, count: 8)
-    var len = CFIndex(buf.count)
-    let r = IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, CFIndex(1), &buf, &len)
-    guard r == kIOReturnSuccess else { return nil }
-    return lidAngle(buf, Int(len))
+// 1.4: any Apple device on the Sensor usage page (0x20), not only product 0x8104 (the owner's 2026 MacBook Pro reported
+// "not available" with the 1.2 match). Orientation (usage 0x8A) is preferred; another usage on that page is taken only if
+// its feature report reads as a steady, plausible lid angle twice in a row. Report IDs 1, then 0, then 2. Every device
+// looked at is listed (product, usage page, usage, report, angle) in the self test and in YourperDock's log.
+let LID_VENDOR = 0x05AC, LID_USAGE_PAGE = 0x0020, LID_USAGE = 0x008A
+// the angle from a feature report (pure, checked by the self test). With a report ID the angle follows it; report 0
+// (a device without report IDs) starts with the angle. Little-endian 16-bit degrees.
+func lidAngle(_ b: [UInt8], _ n: Int, report: Int = 1) -> Int? {
+    let o = report == 0 ? 0 : 1
+    guard n >= o + 2, b.count >= o + 2 else { return nil }
+    let a = Int(UInt16(b[o]) | (UInt16(b[o + 1]) << 8))
+    return a <= 360 ? a : nil
 }
+// is this device's reading good enough to be the lid? (pure, checked by the self test)
+func lidPlausible(usage: Int, first: Int?, second: Int?) -> Bool {
+    guard let a = first, let b = second else { return false }
+    if usage == LID_USAGE { return true }
+    return a >= 15 && a <= 200 && abs(a - b) <= 2
+}
+var lidReportID = 1
+var lidCandidates: [[String: Any]] = []
+func lidRead(_ d: IOHIDDevice, _ id: Int) -> Int? {
+    var buf = [UInt8](repeating: 0, count: 16)
+    var len = CFIndex(buf.count)
+    let r = IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, CFIndex(id), &buf, &len)
+    guard r == kIOReturnSuccess else { return nil }
+    return lidAngle(buf, Int(len), report: id)
+}
+func lidReport(_ d: IOHIDDevice) -> Int? { lidRead(d, lidReportID) }
+func hidInt(_ d: IOHIDDevice, _ k: String) -> Int { (IOHIDDeviceGetProperty(d, k as CFString) as? NSNumber)?.intValue ?? -1 }
 func lidOpen() -> Bool {
     if lidDev != nil { return true }
     let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
-    let match: [String: Any] = ["VendorID": LID_VENDOR, "ProductID": LID_PRODUCT, "PrimaryUsagePage": LID_USAGE_PAGE, "PrimaryUsage": LID_USAGE]
-    IOHIDManagerSetDeviceMatching(m, match as CFDictionary)
-    guard IOHIDManagerOpen(m, IOOptionBits(0)) == kIOReturnSuccess else { return false }
-    guard let set = IOHIDManagerCopyDevices(m) else { IOHIDManagerClose(m, IOOptionBits(0)); return false }
+    let match: [[String: Any]] = [["VendorID": LID_VENDOR, "PrimaryUsagePage": LID_USAGE_PAGE], ["VendorID": LID_VENDOR, "DeviceUsagePage": LID_USAGE_PAGE]]
+    IOHIDManagerSetDeviceMatchingMultiple(m, match as CFArray)
+    guard IOHIDManagerOpen(m, IOOptionBits(0)) == kIOReturnSuccess else { lidCandidates = [["error": "open"]]; return false }
+    guard let set = IOHIDManagerCopyDevices(m) else { lidCandidates = []; IOHIDManagerClose(m, IOOptionBits(0)); return false }
+    var found: [(d: IOHIDDevice, usage: Int, id: Int)] = []
+    lidCandidates = []
     for any in (set as NSSet).allObjects {
         let d = any as! IOHIDDevice
-        if lidReport(d) != nil { lidMgr = m; lidDev = d; return true }
+        let pid = hidInt(d, kIOHIDProductIDKey), page = hidInt(d, kIOHIDPrimaryUsagePageKey), usage = hidInt(d, kIOHIDPrimaryUsageKey)
+        var entry: [String: Any] = ["product": pid, "page": page, "usage": usage]
+        for id in [1, 0, 2] {
+            let a = lidRead(d, id)
+            if a == nil { continue }
+            usleep(30000)
+            let b = lidRead(d, id)
+            entry["report"] = id; entry["angle"] = a ?? -1
+            if lidPlausible(usage: usage, first: a, second: b) { found.append((d: d, usage: usage, id: id)); entry["ok"] = true }
+            break
+        }
+        lidCandidates.append(entry)
+        if lidCandidates.count >= 16 { break }
+    }
+    // Orientation first, then anything else that read as a steady angle
+    if let best = found.first(where: { $0.usage == LID_USAGE }) ?? found.first {
+        lidMgr = m; lidDev = best.d; lidReportID = best.id; return true
     }
     IOHIDManagerClose(m, IOOptionBits(0))
     return false
 }
+
 func lidClose() {
     lidTimer?.invalidate(); lidTimer = nil
     if let m = lidMgr { IOHIDManagerClose(m, IOOptionBits(0)) }
-    lidMgr = nil; lidDev = nil; lidLast = -1; lidFails = 0
+    lidMgr = nil; lidDev = nil; lidLast = -1; lidFails = 0; lidReportID = 1
 }
 func lidSchedule(_ s: Double) {
     if let t = lidTimer, abs(t.timeInterval - s) < 0.0001 { return }
@@ -535,6 +582,7 @@ func lidTick() {
         return
     }
     lidFails = 0
+    fxFeed(Double(a))
     let now = ProcessInfo.processInfo.systemUptime
     if a != lidLast {
         if lidLast >= 0 { lidMovedAt = now }
@@ -547,11 +595,13 @@ func lidSet(_ on: Bool) {
     if !on {
         // off: stop reading. Settings still needs to know whether this Mac has the sensor, so look once (open, close).
         lidOn = false; lidClose()
-        if !lidSupportedOnce { lidSupportedOnce = lidOpen(); lidClose() }
+        if !lidSupportedOnce { lidSupportedOnce = lidOpen(); lidClose(); emit(["ev": "lidprobe", "candidates": lidCandidates]) }
         emit(["ev": "lid", "supported": lidSupportedOnce, "on": false]); return
     }
     if lidOn { lidLast = -1; lidTick(); return }
-    if lidOpen() {
+    let found = lidOpen()
+    emit(["ev": "lidprobe", "candidates": lidCandidates, "report": lidReportID])
+    if found {
         lidOn = true; lidSupportedOnce = true; watchClamshell()
         lidLast = -1; lidTick()
     } else { emit(["ev": "lid", "supported": false, "why": "nodevice"]) }
@@ -567,6 +617,7 @@ func clamshell(_ closed: Bool) {
     if closed { emit(["ev": "lidclose", "why": "clamshell"]) } else { lidWake("clamshell") }
 }
 func lidWake(_ why: String) {
+    fxWake(why)
     guard lidOn else { return }
     emit(["ev": "lidwake", "why": why])
     lidLast = -1; lidMovedAt = ProcessInfo.processInfo.systemUptime; lidTick()
@@ -586,6 +637,299 @@ func watchClamshell() {
     var n: io_object_t = 0
     if IOServiceAddInterestNotification(port, root, "IOGeneralInterest", cb, nil, &n) == kIOReturnSuccess { pmPort = port; pmNotifier = n }
     else { IONotificationPortDestroy(port) }
+}
+
+// MARK: - the glass fold (1.4)
+//
+// The lid closes and the desktop seems to stay where it was in space while the glass tilts away over it. At the moment
+// the lid starts to fall, ONE ScreenCaptureKit snapshot of the built-in display is taken (macOS 14 or later, with Screen
+// Recording allowed; it lives only in memory and is dropped when the overlay goes). A borderless, click-through window at
+// the screen-saver level shows it on a layer turned about the hinge (the bottom edge) by the inverse of the lid's tilt from
+// where you normally sit, with perspective, so the picture keystones against the motion. As the lid comes down the picture
+// frosts over (three blurred copies made once, on a background queue, cross-faded by angle) and the top shades to dark
+// glass (a gradient whose opacity follows the angle). It is gone, and the snapshot with it, the moment the lid opens
+// again. Without Screen Recording YourperDock plays the 1.2 ink fold instead. Macs without the sensor play it the other way
+// round when you open the lid (an unfold from frosted and dark to clear, about 600 ms).
+
+// The lid tracker (pure, checked by the self test): learns where you normally sit (the median of the angles it saw while
+// the lid was open and still for over 2 s), starts when the lid drops more than 4 degrees below that and keeps falling,
+// cancels when it comes back above rest minus 2, and follows the tilt in between.
+struct LidTracker {
+    var rest: Double? = nil
+    var samples: [Double] = []          // rest samples, at most one a second, the last 15
+    var lastAngle: Double? = nil
+    var stillSince: Double = 0
+    var lastSampleAt: Double = -10
+    var closing = false
+    enum Out: Equatable { case idle, start(tilt: Double), tilt(Double), cancel }
+    static func median(_ a: [Double]) -> Double? {
+        if a.isEmpty { return nil }
+        let s = a.sorted(); let n = s.count
+        return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2
+    }
+    mutating func feed(_ angle: Double, at t: Double) -> Out {
+        defer { lastAngle = angle }
+        let prev = lastAngle ?? angle
+        if abs(angle - prev) > 0.75 { stillSince = t }
+        if closing {
+            guard let r = rest else { closing = false; return .cancel }
+            if angle >= r - 2 { closing = false; stillSince = t; return .cancel }
+            return .tilt(max(0, r - angle))
+        }
+        // open and still for over 2 s: one rest sample a second (only sensible open angles)
+        if t - stillSince > 2, t - lastSampleAt >= 1, angle > 60, angle < 200 {
+            samples.append(angle); if samples.count > 15 { samples.removeFirst(samples.count - 15) }
+            lastSampleAt = t; rest = LidTracker.median(samples)
+        }
+        if let r = rest, angle < r - 4, angle < prev - 0.1 { closing = true; return .start(tilt: r - angle) }
+        return .idle
+    }
+    mutating func wake() { closing = false; lastAngle = nil }
+}
+// the tracker on a fake series (for the self test): open and still, a small wobble, a drop that comes back, a real close
+func lidTrackerCheck() -> Bool {
+    var k = LidTracker(); var t = 0.0; var outs: [LidTracker.Out] = []
+    for _ in 0..<40 { outs.append(k.feed(118, at: t)); t += 0.1 }          // 4 s still at 118: rest learnt
+    guard let r = k.rest, abs(r - 118) < 0.01, !outs.contains(where: { $0 != .idle }) else { return false }
+    if k.feed(116, at: t) != .idle { return false }; t += 0.1             // a 2 degree wobble: nothing
+    if k.feed(117, at: t) != .idle { return false }; t += 0.1
+    guard case .start = k.feed(113, at: t) else { return false }; t += 0.1  // 5 below and falling: start
+    guard case .tilt(let d) = k.feed(110, at: t), abs(d - 8) < 0.01 else { return false }; t += 0.1
+    if k.feed(117, at: t) != .cancel { return false }; t += 0.1           // back above rest - 2: cancel
+    if k.feed(112, at: t) != .start(tilt: 6) { return false }; t += 0.1  // falls again
+    var last = 0.0
+    for a in stride(from: 108.0, through: 5.0, by: -6.0) { guard case .tilt(let d) = k.feed(a, at: t) else { return false }; if d < last { return false }; last = d; t += 0.033 }
+    k.wake(); return !k.closing && LidTracker.median([3, 1, 2]) == 2 && LidTracker.median([1, 2, 3, 4]) == 2.5
+}
+// how the overlay looks at a tilt (pure): the turn about the hinge (radians, the inverse of the tilt), the frost (0 to
+// 3, which blurred copy and how far into the next) and the dark glass opacity
+func glassLook(tilt: Double) -> (turn: Double, frost: Double, dark: Double) {
+    let d = max(0, min(110, tilt))
+    let turn = -d * Double.pi / 180 * 0.92
+    let frost = min(3, d / 22)
+    let dark = min(0.92, pow(d / 95, 1.3))
+    return (turn, frost, dark)
+}
+
+// the built-in display (the MacBook's own screen), or nil
+func builtInScreen() -> NSScreen? {
+    NSScreen.screens.first { s in
+        guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        return CGDisplayIsBuiltin(CGDirectDisplayID(n.uint32Value)) != 0
+    }
+}
+func screenID(_ s: NSScreen) -> CGDirectDisplayID { CGDirectDisplayID((s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0) }
+// Screen Recording: asked without a prompt (preflight); the prompt only comes from Settings' Grant button
+func canCapture() -> Bool { CGPreflightScreenCaptureAccess() }
+
+// one snapshot of a display, in memory only (macOS 14 or later), then on the main thread
+func snapshot(_ display: CGDirectDisplayID, _ done: @escaping (CGImage?) -> Void) {
+    guard #available(macOS 14.0, *) else { done(nil); return }
+    let scale = NSScreen.screens.first(where: { screenID($0) == display })?.backingScaleFactor ?? 2   // read here, on the main thread
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, err in
+        guard err == nil, let content = content, let d = content.displays.first(where: { $0.displayID == display }) else { DispatchQueue.main.async { done(nil) }; return }
+        let filter = SCContentFilter(display: d, excludingWindows: [])
+        let cfg = SCStreamConfiguration()
+        cfg.width = Int(CGFloat(d.width) * scale); cfg.height = Int(CGFloat(d.height) * scale)
+        cfg.showsCursor = false
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { img, _ in DispatchQueue.main.async { done(img) } }
+    }
+}
+// three frosted copies, made once on a background queue
+func frosted(_ img: CGImage, _ done: @escaping ([CGImage]) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async {
+        // at half size: a blur hides the difference and it is four times less work
+        let ci = CIImage(cgImage: img).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5)), ctx = CIContext(options: [.cacheIntermediates: false])
+        var out: [CGImage] = []
+        for r in [4.0, 10.0, 22.0] {
+            guard let f = CIFilter(name: "CIGaussianBlur") else { break }
+            f.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey); f.setValue(r, forKey: kCIInputRadiusKey)
+            if let o = f.outputImage, let cg = ctx.createCGImage(o, from: ci.extent) { out.append(cg) }
+        }
+        DispatchQueue.main.async { done(out) }
+    }
+}
+
+final class GlassFold: NSObject {
+    let win: NSWindow
+    let stage = CALayer(), plane = CALayer(), dark = CAGradientLayer()
+    var frost: [CALayer] = []
+    var target = 0.0, shown = 0.0, vel = 0.0, k = 900.0, c = 60.0
+    var link: AnyObject? = nil, timer: Timer? = nil, lastT = 0.0
+    var leaving = false, onGone: (() -> Void)? = nil
+    init(screen: NSScreen, image: CGImage) {
+        // with a screen given, the content rect is relative to that screen's origin
+        win = NSWindow(contentRect: NSRect(origin: .zero, size: screen.frame.size), styleMask: [.borderless], backing: .buffered, defer: false, screen: screen)
+        super.init()
+        win.setFrame(screen.frame, display: false)
+        win.level = .screenSaver; win.isOpaque = false; win.backgroundColor = .black; win.hasShadow = false
+        win.ignoresMouseEvents = true; win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        win.isReleasedWhenClosed = false
+        // a layer-hosting view: the layers below are ours, AppKit draws nothing into them
+        let v = NSView(frame: NSRect(origin: .zero, size: screen.frame.size)); let root = CALayer()
+        v.layer = root; v.wantsLayer = true
+        win.contentView = v
+        root.frame = v.bounds; root.backgroundColor = NSColor.black.cgColor
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        stage.frame = root.bounds
+        var p = CATransform3DIdentity; p.m34 = -1.0 / 1400.0; stage.sublayerTransform = p
+        // the plane turns about the hinge: its anchor is the bottom edge (layer y grows upward on macOS)
+        plane.anchorPoint = CGPoint(x: 0.5, y: 0); plane.frame = root.bounds
+        plane.contents = image; plane.contentsGravity = .resizeAspectFill; plane.contentsScale = screen.backingScaleFactor
+        stage.addSublayer(plane); root.addSublayer(stage)
+        dark.frame = root.bounds; dark.colors = [NSColor(white: 0.02, alpha: 1).cgColor, NSColor(white: 0.02, alpha: 0.35).cgColor, NSColor(white: 0.02, alpha: 0).cgColor]
+        dark.locations = [0, 0.55, 1]; dark.startPoint = CGPoint(x: 0.5, y: 1); dark.endPoint = CGPoint(x: 0.5, y: 0); dark.opacity = 0
+        plane.addSublayer(dark)
+        CATransaction.commit()
+        frosted(image) { [weak self] imgs in
+            guard let self = self else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for im in imgs { let l = CALayer(); l.frame = self.plane.bounds; l.contents = im; l.contentsGravity = .resizeAspectFill; l.opacity = 0; self.plane.insertSublayer(l, below: self.dark); self.frost.append(l) }
+            CATransaction.commit(); self.apply()
+        }
+        apply()
+        win.orderFrontRegardless()
+    }
+    // draw the current tilt (no implicit animations)
+    func apply() {
+        let g = glassLook(tilt: shown)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        plane.transform = CATransform3DMakeRotation(CGFloat(g.turn), 1, 0, 0)
+        for (i, l) in frost.enumerated() { l.opacity = Float(max(0, min(1, g.frost - Double(i)))) }
+        dark.opacity = Float(g.dark)
+        CATransaction.commit()
+    }
+    func set(tilt: Double) { target = tilt; run() }
+    // follows the sensor at the display's rate, on a spring; stops when it has caught up (no work at rest)
+    func run() {
+        if link != nil || timer != nil { return }
+        lastT = CACurrentMediaTime()
+        if #available(macOS 14.0, *), let v = win.contentView {
+            let l = v.displayLink(target: self, selector: #selector(step(_:))); l.add(to: .main, forMode: .common); link = l
+        } else {
+            let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(t, forMode: .common); timer = t
+        }
+    }
+    @objc func step(_ l: AnyObject) { tick() }
+    func tick() {
+        let now = CACurrentMediaTime(), dt = min(0.05, max(0, now - lastT)); lastT = now
+        let n = max(1, Int(ceil(dt / (1.0 / 480.0)))), h = dt / Double(n)
+        for _ in 0..<n { let a = -k * (shown - target) - c * vel; vel += a * h; shown += vel * h }
+        if abs(shown - target) < 0.05 && abs(vel) < 0.5 { shown = target; vel = 0; stop() }
+        apply()
+        if leaving && shown <= 0.05 && vel == 0 { gone() }
+    }
+    func stop() {
+        if #available(macOS 14.0, *), let l = link as? CADisplayLink { l.invalidate() }
+        link = nil; timer?.invalidate(); timer = nil
+    }
+    // fade out and drop everything, the snapshot included
+    func leave(fade: Double = 0.28) {
+        if leaving { return }; leaving = true; stop()
+        NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = fade; self.win.animator().alphaValue = 0 }, completionHandler: { [weak self] in self?.gone() })
+    }
+    func gone() {
+        stop(); win.orderOut(nil)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        plane.contents = nil; for l in frost { l.contents = nil }; frost = []
+        CATransaction.commit()
+        let cb = onGone; onGone = nil; cb?()
+    }
+}
+
+// the helper's side of it: on while Settings, Lid animation is on (YourperDock sends {"cmd":"lidfx","on":true})
+var fxOn = false
+var fxTracker = LidTracker()
+var fxFold: GlassFold? = nil
+var fxCapturing = false
+var fxLatest = 0.0
+var fxPreviewT: Timer? = nil
+// can the glass fold play here? (macOS 14, a built-in screen, Screen Recording allowed)
+func fxNative() -> (ok: Bool, why: String) {
+    guard #available(macOS 14.0, *) else { return (false, "os") }
+    if builtInScreen() == nil { return (false, "screen") }
+    if !canCapture() { return (false, "permission") }
+    return (true, "")
+}
+func fxReport() {
+    let n = fxNative()
+    emit(["ev": "lidfx", "native": n.ok, "why": n.why, "sensor": lidDev != nil || lidSupportedOnce])
+}
+// show the fold from a fresh snapshot; `then` runs with it (on the main thread), or with nil when it cannot
+func fxShow(_ then: @escaping (GlassFold?) -> Void) {
+    guard fxNative().ok, let scr = builtInScreen(), !fxCapturing else { then(nil); return }
+    fxCapturing = true
+    snapshot(screenID(scr)) { img in
+        fxCapturing = false
+        guard let img = img else { then(nil); return }
+        fxFold?.gone()
+        let f = GlassFold(screen: scr, image: img); f.onGone = { if fxFold === f { fxFold = nil } }
+        fxFold = f; then(f)
+    }
+}
+// every lid reading while the effect is on
+func fxFeed(_ angle: Double) {
+    guard fxOn else { return }
+    let out = fxTracker.feed(angle, at: ProcessInfo.processInfo.systemUptime)
+    switch out {
+    case .start(let tilt):
+        fxLatest = tilt
+        let n = fxNative()
+        if !n.ok { emit(["ev": "lidfx", "state": "start", "mode": "ink", "why": n.why]); return }
+        fxShow { f in
+            guard let f = f else { emit(["ev": "lidfx", "state": "start", "mode": "ink", "why": "capture"]); return }
+            if !fxTracker.closing { f.leave(fade: 0.15); return }
+            f.set(tilt: fxLatest); emit(["ev": "lidfx", "state": "start", "mode": "glass"])
+        }
+    case .tilt(let d):
+        fxLatest = d; fxFold?.set(tilt: d)
+    case .cancel:
+        fxFold?.leave(); emit(["ev": "lidfx", "state": "cancel"])
+    case .idle: break
+    }
+}
+// the lid opened or the Mac woke: the overlay goes (with a sensor), or (without one) the unfold plays once
+func fxWake(_ why: String) {
+    fxTracker.wake()
+    if let f = fxFold { f.leave(fade: 0.2); emit(["ev": "lidfx", "state": "end", "why": why]); return }
+    if fxOn && lidDev == nil && !lidSupportedOnce { fxUnfold() }
+}
+var fxUnfoldAt = -100.0
+func fxUnfold() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - fxUnfoldAt < 5 { return }; fxUnfoldAt = now   // the screens wake and the Mac wakes together: once
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        fxShow { f in
+            guard let f = f else { return }
+            f.k = 150; f.c = 24.5; f.shown = 70; f.apply(); f.leaving = true; f.set(tilt: 0)
+            emit(["ev": "lidfx", "state": "unfold", "mode": "glass"])
+        }
+    }
+}
+// Settings, Lid, Preview: a whole close and open, simulated at 120 Hz on the real overlay
+func fxPreview() -> Bool {
+    if !fxNative().ok { return false }
+    fxShow { f in
+        guard let f = f else { emit(["ev": "lidfx", "state": "preview", "ok": false]); return }
+        emit(["ev": "lidfx", "state": "preview", "ok": true])
+        let t0 = ProcessInfo.processInfo.systemUptime
+        fxPreviewT?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { tm in
+            let s = ProcessInfo.processInfo.systemUptime - t0
+            // close over 1.5 s (eased), hold 0.5 s, open over 0.9 s
+            let tilt: Double = s < 1.5 ? 105 * (0.5 - 0.5 * cos(Double.pi * s / 1.5)) : s < 2.0 ? 105 : s < 2.9 ? 105 * (0.5 + 0.5 * cos(Double.pi * (s - 2.0) / 0.9)) : 0
+            f.set(tilt: tilt)
+            if s >= 2.9 { tm.invalidate(); fxPreviewT = nil; f.leave(fade: 0.2) }
+        }
+        RunLoop.main.add(t, forMode: .common); fxPreviewT = t
+    }
+    return true
+}
+func fxSet(_ on: Bool) {
+    fxOn = on
+    if !on { fxTracker = LidTracker(); fxFold?.leave(fade: 0.1); fxPreviewT?.invalidate(); fxPreviewT = nil }
+    fxReport()
 }
 
 // MARK: - self test (CI runs it on the Mac runner)
@@ -608,6 +952,14 @@ func selfChecks() -> [String: Bool] {
     let er: [(id: Int, edge: String, r: CGRect)] = [(id: 1, edge: "bottom", r: CGRect(x: 0, y: 0, width: 1512, height: 982)), (id: 2, edge: "bottom", r: CGRect(x: 1512, y: 0, width: 2560, height: 1440))]
     c["edgeHit"] = hitEdge(CGPoint(x: 700, y: 981), er) == 1 && hitEdge(CGPoint(x: 700, y: 900), er) == nil && hitEdge(CGPoint(x: 2000, y: 1439.5), er) == 2
         && hitEdge(CGPoint(x: 0.5, y: 400), [(id: 3, edge: "left", r: CGRect(x: 0, y: 0, width: 1512, height: 982))]) == 3
+    // 1.4: the lid tracker on a fake angle series, the looks along the close, and the broader sensor reading
+    c["lidTracker"] = lidTrackerCheck()
+    var mono = true, prev = glassLook(tilt: 0)
+    for d in stride(from: 1.0, through: 110.0, by: 1.0) { let g = glassLook(tilt: d); if g.turn > prev.turn || g.frost < prev.frost || g.dark < prev.dark { mono = false }; prev = g }
+    c["glassLook"] = mono && glassLook(tilt: 0).turn == 0 && glassLook(tilt: 0).dark == 0 && glassLook(tilt: 200).frost == 3
+    c["lidReports"] = lidAngle([0x5A, 0x00], 2, report: 0) == 90 && lidAngle([2, 0x78, 0x00], 3, report: 2) == 120 && lidAngle([0x5A], 1, report: 0) == nil
+        && lidPlausible(usage: 0x8A, first: 3, second: 90) && lidPlausible(usage: 0x73, first: 118, second: 117) && !lidPlausible(usage: 0x73, first: 300, second: 300)
+        && !lidPlausible(usage: 0x73, first: 100, second: 140) && !lidPlausible(usage: 0x8A, first: nil, second: 90)
     return c
 }
 
@@ -653,6 +1005,11 @@ func handle(_ line: String) {
         lidSet((o["on"] as? Bool) ?? false)
     case "haptic":
         playHaptic((o["kind"] as? String) ?? "")
+    case "lidfx":
+        if let on = o["on"] as? Bool { fxSet(on) }
+        if (o["grant"] as? Bool) == true { _ = CGRequestScreenCaptureAccess(); DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { fxReport() } }
+        if (o["preview"] as? Bool) == true, !fxPreview() { emit(["ev": "lidfx", "state": "preview", "ok": false, "why": fxNative().why]) }
+        if o["on"] == nil && o["grant"] == nil && o["preview"] == nil { fxReport() }
     case "edges":
         edgeRects = ((o["rects"] as? [[String: Any]]) ?? []).compactMap { (r: [String: Any]) -> (id: Int, edge: String, r: CGRect)? in
             guard let id = (r["id"] as? NSNumber)?.intValue else { return nil }
@@ -674,7 +1031,9 @@ if CommandLine.arguments.contains("--selftest") {
     let spaces: [String: Any] = ["api": cgsMain != nil && cgsCopySpaces != nil, "readable": (sp["ok"] as? Bool) ?? false,
                                  "count": ((sp["displays"] as? [[String: Any]])?.first?["spaces"] as? [Any])?.count ?? 0, "switch": switchMode()]
     var lid: [String: Any] = ["supported": false]
-    if lidOpen() { lid = ["supported": true, "angle": lidDev.flatMap { lidReport($0) } ?? -1]; lidClose() }
+    if lidOpen() { lid = ["supported": true, "angle": lidDev.flatMap { lidReport($0) } ?? -1, "report": lidReportID] }
+    lid["candidates"] = lidCandidates; lidClose()
+    let nat = fxNative(); lid["glass"] = nat.ok; lid["glassWhy"] = nat.why
     emit(["ok": allOk, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps(), "spaces": spaces, "lid": lid, "checks": checks])
     exit(allOk ? 0 : 1)
 }
@@ -726,7 +1085,7 @@ Thread {
     DispatchQueue.main.async { restoreMacDock(); exit(0) }
 }.start()
 
-emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps(), "spaces": cgsMain != nil && cgsCopySpaces != nil, "lid": true])
+emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps(), "spaces": cgsMain != nil && cgsCopySpaces != nil, "lid": true, "lidfx": true])
 reportFullscreen(force: true)
 // 1.1: an NSApplication event loop (never shown: no Dock icon, no menu bar) instead of a bare run loop, because global
 // mouse monitors are delivered through the application's event queue. Notifications and observers run the same way.

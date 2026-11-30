@@ -82,6 +82,8 @@ function startHelper() {
     else if (ev.ev === 'filedrag') fileDragOver(ev.id == null ? null : ev.id);
     else if (ev.ev === 'lid') { if (typeof ev.supported === 'boolean') setLidSupport(ev.supported); if (Number.isFinite(ev.angle)) onLidAngle(ev.angle); }
     else if (ev.ev === 'lidclose') onLidClose(ev.why);
+    else if (ev.ev === 'lidfx') onLidFx(ev);
+    else if (ev.ev === 'lidprobe') log('lid: sensor candidates', JSON.stringify(ev.candidates || []), 'report', ev.report == null ? '-' : ev.report);
     else if (ev.ev === 'edge') { const r = docks.get(ev.id); if (r && !r.win.isDestroyed() && !r.shown) try { r.win.webContents.send('dock:edge', true); } catch {} }
     else if (ev.ev === 'lidwake') onLidWake(ev.why);
   } });
@@ -252,7 +254,7 @@ ipcMain.handle('settings:import', async (_e, text) => {
     const before = S; S = Settings.importSettings(S, text); save(); applySettings(before); return { ok: true, settings: publicSettings() };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, lid: lidSupported, fps: Math.round(screen.getPrimaryDisplay().displayFrequency || helperFps || 60), helper: !!helper, displays: screen.getAllDisplays().map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 1}`, primary: d.id === screen.getPrimaryDisplay().id, size: `${d.size.width} x ${d.size.height}`, hz: Math.round(d.displayFrequency || 60) })) }));
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, lid: lidSupported, lidfx: lidState(), fps: Math.round(screen.getPrimaryDisplay().displayFrequency || helperFps || 60), helper: !!helper, displays: screen.getAllDisplays().map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 1}`, primary: d.id === screen.getPrimaryDisplay().id, size: `${d.size.width} x ${d.size.height}`, hz: Math.round(d.displayFrequency || 60) })) }));
 ipcMain.handle('apps:running', () => Apps.running());
 ipcMain.handle('apps:installed', () => Apps.installed());
 ipcMain.handle('apps:icon', (_e, p) => (okPath(p) ? Apps.icon(p, path.join(app.getPath('userData'), 'icons'), app) : null));
@@ -336,6 +338,8 @@ ipcMain.handle('macdock:confirm', async () => {
 ipcMain.handle('dialog:folder', async () => { const r = await dialog.showOpenDialog(settingsWin || undefined, { properties: ['openDirectory'], defaultPath: os.homedir() }); return r.canceled ? null : r.filePaths[0] || null; });
 ipcMain.on('lid:idle', (e) => { if (!lidWin || e.sender !== lidWin.webContents) return; if (lidPreviewing || !LidMath.wantsOverlay(lidAngle)) dropLid(); });
 ipcMain.handle('lid:preview', () => lidPreview());
+ipcMain.handle('lid:state', () => { if (helper && helperProtocol >= 6) helper.send({ cmd: 'lidfx' }); return lidState(); });
+ipcMain.handle('lid:grant', () => lidGrant());
 ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls: stats.stalls, spawnsMain: stats.spawnsMain }));
 
 /* ------------------------------------------------------------------ the lid fold (1.2) */
@@ -344,7 +348,26 @@ ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls:
 // opens again the fold parts, the page says it is idle, and the window is destroyed: nothing sits on screen at rest.
 let lidSupported = IS_MAC ? null : false, lidAngle = null, lidWin = null, lidPreviewing = false, lidGuardT = null;
 function setLidSupport(v) { v = !!v; if (lidSupported === v) return; lidSupported = v; log('lid: angle sensor', v ? 'found' : 'not available'); broadcast('lid:support', v); if (!v && !lidPreviewing) dropLid(); }
-function syncLid() { if (helper && helperLid) helper.send({ cmd: 'lid', on: !!S.lidAnimation }); if (!S.lidAnimation && !lidPreviewing) dropLid(); }
+function syncLid() { if (helper && helperLid) helper.send({ cmd: 'lid', on: !!S.lidAnimation }); if (helper && helperProtocol >= 6) helper.send({ cmd: 'lidfx', on: !!S.lidAnimation }); if (!S.lidAnimation && !lidPreviewing) dropLid(); }
+// 1.4, the glass fold: the helper plays it natively (a snapshot of the screen that seems to stay put while the glass tilts
+// away, frosting and darkening) when it can: macOS 14, the built-in screen, Screen Recording allowed. Otherwise the 1.2 ink
+// fold below plays, and Settings offers Grant Screen Recording. lidFx is what the helper last said.
+let lidFx = { native: false, why: 'helper', sensor: null };
+const lidState = () => ({ supported: lidSupported, native: !!lidFx.native, why: lidFx.why || '', sensor: lidFx.sensor == null ? lidSupported : !!lidFx.sensor });
+function onLidFx(ev) {
+  if (typeof ev.native === 'boolean') { const was = lidFx.native; lidFx = { native: ev.native, why: ev.why || '', sensor: typeof ev.sensor === 'boolean' ? ev.sensor : lidFx.sensor };
+    if (was !== ev.native || !onLidFx.said) { onLidFx.said = true; log('lid: glass fold', ev.native ? 'ready' : 'not here (' + (ev.why || '?') + '), the ink fold plays instead'); }
+    if (ev.native && lidWin && !lidPreviewing) dropLid(); broadcast('lid:fx', lidState()); return; }
+  if (ev.state) log('lid: glass fold', ev.state, ev.mode || '', ev.why || '');
+  if (ev.state === 'start' && ev.mode === 'ink') { lidFx = { ...lidFx, native: false, why: ev.why || lidFx.why }; broadcast('lid:fx', lidState()); if (Number.isFinite(lidAngle)) onLidAngle(lidAngle); }
+  if (ev.state === 'preview' && ev.ok === false) inkPreview();
+}
+const glassOn = () => !!(lidFx.native && helper && helperProtocol >= 6);
+function lidGrant() {
+  if (helper && helperProtocol >= 6) helper.send({ cmd: 'lidfx', grant: true });
+  if (IS_MAC && !TEST) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture').catch(() => {});
+  log('lid: asked for Screen Recording'); return true;
+}
 function lidDisplay() { return screen.getAllDisplays().find(d => d.internal) || screen.getPrimaryDisplay(); }
 function ensureLid(query) {
   if (lidWin && !lidWin.isDestroyed()) return lidWin;
@@ -363,13 +386,15 @@ const lidSend = (ch, m) => { if (lidWin && !lidWin.isDestroyed()) try { lidWin.w
 // a fold left open after the lid is back up goes on its own, even if the page never says it is idle
 function lidGuard(ms) { clearTimeout(lidGuardT); lidGuardT = setTimeout(() => { lidGuardT = null; if (!lidPreviewing && !LidMath.wantsOverlay(lidAngle)) dropLid(); }, ms); lidGuardT.unref?.(); }
 function onLidAngle(a) {
-  lidAngle = a; if (!S.lidAnimation || lidPreviewing || lidSupported === false) return;
+  lidAngle = a; if (!S.lidAnimation || lidPreviewing || lidSupported === false || glassOn()) return;
   if (LidMath.wantsOverlay(a)) { clearTimeout(lidGuardT); lidGuardT = null; if (!lidWin) ensureLid({ a: String(a) }); else lidSend('lid:angle', { angle: a }); }
   else if (lidWin) { lidSend('lid:angle', { angle: a }); lidGuard(2500); }
 }
-function onLidClose(why) { if (!S.lidAnimation || lidSupported === false || lidPreviewing) return; log('lid: closed', why); ensureLid({ a: '0' }); lidSend('lid:close'); }
+function onLidClose(why) { if (!S.lidAnimation || lidSupported === false || lidPreviewing || glassOn()) return; log('lid: closed', why); ensureLid({ a: '0' }); lidSend('lid:close'); }
 function onLidWake(why) { if (!lidWin || lidPreviewing) return; log('lid: wake', why); lidSend('lid:angle', { reopen: true }); lidGuard(3000); }
-function lidPreview() { dropLid(); lidPreviewing = true; ensureLid({ preview: '1' }); clearTimeout(lidGuardT); lidGuardT = setTimeout(dropLid, LidMath.PREVIEW_MS + 4000); lidGuardT.unref?.(); return true; }
+// Preview: the glass fold on the real overlay when the helper can play it, else the ink fold
+function lidPreview() { if (glassOn()) { dropLid(); helper.send({ cmd: 'lidfx', preview: true }); return { glass: true }; } return inkPreview(); }
+function inkPreview() { dropLid(); lidPreviewing = true; ensureLid({ preview: '1' }); clearTimeout(lidGuardT); lidGuardT = setTimeout(dropLid, LidMath.PREVIEW_MS + 4000); lidGuardT.unref?.(); return true; }
 
 /* ------------------------------------------------------------------ windows: Settings, intro, What's new, update card */
 let settingsWin = null, introWin = null, wnWin = null, updWin = null;
@@ -534,6 +559,7 @@ async function selfTest() {
     if (IS_MAC) ok(await until(() => helperProtocol >= 3, 5000), `the helper speaks protocol 3 (${helperProtocol}; Spaces API ${helperSpaces ? 'found' : 'missing'})`);
     ok(LidMath.progress(120) === 0 && LidMath.progress(LidMath.CLOSED) === 1 && typeof lidPreview === 'function', `1.2 lid fold parts load (sensor ${lidSupported === true ? 'found' : lidSupported === false ? 'not on this Mac' : 'not asked yet'})`);
     if (IS_MAC) ok(await until(() => helperProtocol >= 4, 5000), `the helper speaks protocol 4 (${helperProtocol})`);
+    if (IS_MAC) ok(await until(() => helperProtocol >= 6, 5000), `the helper speaks protocol 6, the glass fold (${helperProtocol}; glass ${lidFx.native ? 'ready' : 'not here: ' + lidFx.why})`);
     if (IS_MAC) ok(await until(() => helperProtocol >= 5, 5000), `the helper speaks protocol 5, haptics and the edge watch (${helperProtocol})`);
     ok(S.hideDelay === 200 || Settings.HIDE_DELAYS.includes(S.hideDelay), `1.3: auto-hide waits ${S.hideDelay} ms, haptics ${S.haptics ? 'on' : 'off'}`);
     ok(typeof loginItems === 'function' && typeof setLoginItem === 'function', 'login items are wired (not asked here: that would need the Automation prompt)');
@@ -545,4 +571,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, lidPreview, dropLid } };
+module.exports = { _test: { haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };

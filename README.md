@@ -23,6 +23,15 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
 - **Desktops.** An optional strip of your Spaces with the current one marked (Settings, Widgets). Click one to go there:
   YourperDock presses your Mission Control shortcut for it (Switch to Desktop N when it is on, else Move left or right a
   space), which needs Accessibility. If macOS does not say which Spaces you have, the strip hides.
+- **The glass fold (1.4).** Close your MacBook and your desktop seems to stay where it was while the glass tilts away
+  over it: the native helper takes one ScreenCaptureKit picture of the built-in screen as the lid starts to fall (kept in
+  memory only, dropped when the lid opens), shows it on a click-through overlay turned about the hinge by the inverse of
+  the lid's tilt, with perspective, frosting and dark glass from the top. It learns the angle you sit at and starts only
+  when the lid drops more than 4 degrees below it and keeps falling. Needs macOS 14 and Screen Recording (Settings, Lid,
+  Grant Screen Recording); without them the ink fold below plays. Macs without a lid sensor play it as an unfold when
+  the lid opens. The sensor is now matched on any Apple product on the Sensor usage page.
+- **The floating shelf (1.4).** The dock lifts off the edge onto glass paper with an inner hairline, a soft shadow
+  beneath and a baseline; Settings, Look and motion, Shelf: Floating or Classic.
 - **The lid fold (1.2).** Close your MacBook and the screen folds shut along a hinge line: two ink panels sweep in from
   the top and the bottom with an emerald hairline on their edges, the desktop dims and recedes, and "Good night" settles on
   the ink just before the lid shuts. It follows the real hinge angle (the native helper reads the lid sensor on Apple

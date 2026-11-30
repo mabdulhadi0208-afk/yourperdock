@@ -55,7 +55,7 @@ jobs:
           printf '{"cmd":"spaces"}\n{"cmd":"spacego","id":-5}\n{"cmd":"dropzones","rects":[{"id":7,"x":0,"y":800,"w":900,"h":120}]}\n{"cmd":"dropzones","rects":[]}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v11.json
           grep -q '"ev":"spaces"' helper-v11.json || { echo "::error::ypd-dock did not report Spaces"; exit 1; }
           grep -q '"ev":"spacego"' helper-v11.json || { echo "::error::ypd-dock did not answer a Space switch"; exit 1; }
-          grep -q '"protocol":5' helper-v11.json || { echo "::error::ypd-dock is not protocol 5"; exit 1; }
+          grep -q '"protocol":6' helper-v11.json || { echo "::error::ypd-dock is not protocol 6"; exit 1; }
           grep -q '"ev":"fullscreen"' helper-v11.json || { echo "::error::ypd-dock stopped answering after the drop zones"; exit 1; }
           grep '"ev":"spaces"' helper-v11.json | grep -q '"ok":true' && echo "Spaces are readable on this runner" || echo "Spaces not readable on this runner (the strip hides; that is the designed fallback)"
       - name: The 1.2 helper parts run (the lid angle, safe on a Mac without the sensor)
@@ -75,6 +75,17 @@ jobs:
           printf '{"cmd":"haptic","kind":"alignment"}\n{"cmd":"haptic","kind":"level"}\n{"cmd":"haptic","kind":"generic"}\n{"cmd":"haptic","kind":"boom"}\n{"cmd":"edges","rects":[{"id":1,"edge":"bottom","x":0,"y":0,"w":1440,"h":900}]}\n{"cmd":"edges","rects":[]}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v13.json
           grep -q '"ev":"fullscreen"' helper-v13.json || { echo "::error::ypd-dock stopped answering after the haptic and edge commands"; exit 1; }
           node -e "const o=JSON.parse(require('fs').readFileSync('helper-selftest.json','utf8').trim().split('\n').pop()); console.log('protocol', o.protocol, 'hapticParse', o.checks.hapticParse, 'edgeHit', o.checks.edgeHit); if (o.protocol<5) process.exit(1); if (o.checks.hapticParse!==true || o.checks.edgeHit!==true) process.exit(2);"
+      - name: The 1.4 helper parts run (the glass fold, safe without Screen Recording or a lid sensor)
+        run: |
+          set -e
+          # the runner has no lid sensor and no Screen Recording: lidfx must answer (native false, with a reason), a
+          # preview must answer ok false, and the helper must keep answering; the self test checked the lid tracker on a
+          # fake angle series, the glass looks, and the broader sensor reading, and lists every sensor candidate
+          printf '{"cmd":"lidfx","on":true}\n{"cmd":"lidfx","preview":true}\n{"cmd":"lidfx","on":false}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v14.json
+          grep -q '"ev":"lidfx"' helper-v14.json || { echo "::error::ypd-dock did not answer lidfx"; exit 1; }
+          grep -q '"ev":"fullscreen"' helper-v14.json || { echo "::error::ypd-dock stopped answering after lidfx"; exit 1; }
+          node -e "const o=JSON.parse(require('fs').readFileSync('helper-selftest.json','utf8').trim().split('\n').pop()); console.log('protocol', o.protocol, 'lid', JSON.stringify(o.lid)); if (o.protocol<6) process.exit(1); for (const k of ['lidTracker','glassLook','lidReports']) if (o.checks[k]!==true) { console.log('::error::selftest check '+k+' failed'); process.exit(2); } if (!Array.isArray(o.lid.candidates)) process.exit(3);"
+          otool -L native/bin/ypd-dock | grep -i screencapturekit | tee /dev/stderr | grep -q weak || { echo "::error::ScreenCaptureKit must be weak-linked (macOS 11 to 13 have no SCScreenshotManager)"; exit 1; }
       - name: The helper restores Apple's Dock when its parent dies
         run: |
           set -e

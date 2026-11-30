@@ -56,14 +56,16 @@ function pages() {
       <div class="sec"><h2>Desktops</h2>
       ${row('Show your desktops', 'A small strip of your Spaces with the one you are on marked. Click one to go there: YourperDock presses your Mission Control shortcut for it, which needs Accessibility. Hidden when macOS does not say which Spaces you have.', tg('spaces'))}</div>`,
     look: `<div class="sec"><h2>Theme</h2>
-      ${row('Theme', 'Paper is warm and light, ink is deep and dark, automatic follows your Mac.', seg('theme', [['paper', 'Paper'], ['ink', 'Ink'], ['auto', 'Automatic']]))}</div>
+      ${row('Theme', 'Paper is warm and light, ink is deep and dark, automatic follows your Mac.', seg('theme', [['paper', 'Paper'], ['ink', 'Ink'], ['auto', 'Automatic']]))}
+      ${row('Shelf', 'Floating lifts the dock off the screen edge on a glass paper shelf with a soft shadow beneath. Classic sits flush on the edge.', seg('shelfStyle', [['floating', 'Floating'], ['classic', 'Classic']]))}</div>
       <div class="sec"><h2>Motion</h2>
       ${row('Springs', 'Jelly is lively, calm barely overshoots, off is instant.', seg('motion', [['jelly', 'Jelly'], ['calm', 'Calm'], ['off', 'Off']]))}
       ${row('Frame rate', `Runs at your display's refresh rate (up to 240 Hz).`, `<span class="hz" id="hz">${INFO.fps} Hz</span>`)}
       ${row('Interface sounds', 'Soft ticks on hover, press, drop and remove.', tg('sounds'))}
       ${row('Haptic feedback', 'A light tap as the dock settles on each icon, a firmer one when you open an app, and one when a drag crosses into or out of the dock or a stack and when it lands. macOS plays these only while your finger is on a Force Touch trackpad.', tg('haptics'))}</div>
       <div class="sec lidsec" id="lidsec"><h2>Lid</h2>
-      <div class="row lidrow"><div class="lab"><b>Lid animation</b><small>As you close your MacBook the screen folds shut along a hinge line, following the lid degree by degree, and says good night. Opening it parts the fold again.</small><span class="na" id="lidna">Not available on this Mac</span></div><div class="ctl actions"><button class="btn flow" id="lidpv">${Y.ic('lid')}Preview</button>${tg('lidAnimation')}</div></div></div>`,
+      <div class="row lidrow"><div class="lab"><b>Lid animation</b><small id="lidhint">As you close your MacBook your desktop seems to stay where it was while the glass tilts away over it, frosting and darkening, and it is gone the moment you open the lid again. Nothing is saved anywhere.</small><span class="mode" id="lidmode"></span><span class="na" id="lidna">Not available on this Mac</span>
+        <div class="grant" id="lidgrantrow"><p>The glass fold needs Screen Recording, to take one picture of your screen as the lid starts to close (it never leaves memory). Until then the ink fold plays.</p><button class="btn pri flow" id="lidgrant">Grant Screen Recording</button></div></div><div class="ctl actions"><button class="btn flow" id="lidpv">${Y.ic('lid')}Preview</button>${tg('lidAnimation')}</div></div></div>`,
     keys: `<div class="sec"><h2>Shortcuts</h2>
       ${row('Show or hide the dock', '', `<button class="key flow" data-sc="toggle"></button>`)}
       ${row('Focus the dock', 'Then use the arrow keys, Return to open, Escape to leave.', `<button class="key flow" data-sc="focus"></button>`)}
@@ -126,6 +128,7 @@ function wire() {
   on('addStack', async () => { const p = await api?.pickFolder?.(); if (p && !S.stacks.some(s => s.path === p)) { await set('stacks', [...S.stacks, { path: p, view: 'fan' }]); toast('Added to the dock'); } });
   on('checkNow', async () => { await api?.updater('check'); toast('Checking for updates'); });
   on('lidpv', async () => { await api?.lidPreview?.(); toast('Previewing the lid animation'); });
+  on('lidgrant', async () => { await api?.lidGrant?.(); toast('Turn on YourperDock in Screen Recording, then reopen YourperDock'); });
   on('intro', () => api?.playIntro()); on('wn', () => api?.playWhatsNew());
   on('exp', async () => { const r = await api?.exportSettings(); if (r?.ok) toast(r.file ? 'Settings exported' : 'Settings ready to export'); });
   on('imp', async () => { const r = await api?.importSettings(); if (r?.ok) { S = r.settings; paint(); toast('Settings imported'); } else if (r?.error) toast(r.error); });
@@ -139,7 +142,11 @@ function paint() {
   document.querySelectorAll('input[type=range]').forEach(r => { if (document.activeElement !== r) r.value = get(r.dataset.k); paintRange(r); });
   const d = $('select[data-k="display"]'); if (d) d.value = String(S.display);
   document.querySelectorAll('.key').forEach(k => { if (!k.classList.contains('rec')) k.textContent = pretty(S.shortcuts?.[k.dataset.sc]); });
-  const ls = $('#lidsec'); if (ls) { const na = INFO.lid === false; ls.classList.toggle('off', na); const t = ls.querySelector('.tg'); if (t) { t.disabled = na; if (na) { t.classList.remove('on'); t.setAttribute('aria-checked', 'false'); } } }
+  // 1.4: which fold plays here, and the Grant button when only Screen Recording is missing
+  const fx = INFO.lidfx || {}, glassPossible = !!fx.native || fx.why === 'permission';
+  const lm = $('#lidmode'); if (lm) { lm.textContent = INFO.lid === true ? 'Follows your lid' : INFO.lid === false && glassPossible ? 'Plays when you open the lid (this Mac has no lid sensor)' : ''; lm.style.display = lm.textContent ? '' : 'none'; }
+  const gr = $('#lidgrantrow'); if (gr) gr.classList.toggle('show', fx.why === 'permission');
+  const ls = $('#lidsec'); if (ls) { const na = INFO.lid === false && !glassPossible; ls.classList.toggle('off', na); const t = ls.querySelector('.tg'); if (t) { t.disabled = na; if (na) { t.classList.remove('on'); t.setAttribute('aria-checked', 'false'); } } }
   const np = $('#npins'); if (np) np.textContent = `${(S.pinned || []).length} kept`;
   const st = $('#stacks'); if (st) st.innerHTML = (S.stacks || []).map((s, i) => `<div class="stk">${Y.ic(/download/i.test(s.path) ? 'down' : 'folder')}<div class="p">${Y.esc(s.path.split('/').pop() || s.path)}<small>${Y.esc(s.path)}</small></div>${seg('stack.' + i, [['fan', 'Fan'], ['grid', 'Grid']]).replace('data-k="stack.', 'data-i="' + i + '" data-k="stack.')}<button class="btn flow" data-rm="${i}">Remove</button></div>`).join('') || '<div class="stk"><div class="p">No stacks yet</div></div>';
   document.querySelectorAll('#stacks .seg').forEach(s => { const i = +s.dataset.i; s.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.stacks[i].view); b.onclick = () => set('stacks', S.stacks.map((x, j) => j === i ? { ...x, view: b.dataset.v } : x)); }); requestAnimationFrame(() => placeSeg(s, true)); });
@@ -184,6 +191,9 @@ let toastT = 0; function toast(m) { const t = $('#toast'); t.textContent = m; t.
   api?.on('settings:update', s => { S = s; paint(); });
   api?.on('settings:section', s => go(s));
   api?.on('lid:support', v => { INFO.lid = v; paint(); });
+  api?.on('lid:fx', v => { INFO.lidfx = v; paint(); });
+  api?.lidState?.().then(v => { if (v) { INFO.lidfx = v; paint(); } });
+  addEventListener('focus', () => api?.lidState?.());   // back from System Settings: ask again
 })();
 window.__settings = { go, get S() { return S; } };
 })();

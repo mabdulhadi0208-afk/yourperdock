@@ -195,3 +195,52 @@ body.still #ctx.anim,body.still #ctx.anim>*,body.still .slot.fresh .lift,body.st
 .sep{background:var(--shelf-line)}
 @media (prefers-reduced-motion:reduce){.slot.breathe .dot{animation:none}.slot .lift>*{transition:none}}
 body.still .slot.breathe .dot{animation:none} body.still .slot .lift>*{transition:none}
+
+/* ======================================================================== 1.4: the floating shelf
+   Floating (the default): the dock lifts off the screen edge onto a glass-paper shelf: a near-opaque paper (or ink) tone,
+   an outer hairline, a second hairline drawn just inside it, a lip of light along the top, and ONE soft shadow, cast as
+   a contact shadow on the screen beneath the whole shelf (#ground). Icons are bigger by default, stand on a visible
+   baseline (a groove just under them, the dots below it), and the one in front wears an emerald pill. Classic keeps the 1.3 shelf, flush.
+   Still: one style write per slot per frame, transform and opacity only, nothing loops. */
+.floating #stage{padding-bottom:16px}
+.floating.e-left #stage{padding:0 0 0 16px} .floating.e-right #stage{padding:0 16px 0 0}
+.floating{--rad:26px;--pad:10px;--gap:8px;--shelf:rgba(252,251,248,.94);--shelf-line:rgba(21,19,15,.13);--shelf-in:rgba(21,19,15,.06);--shelf-lip:rgba(255,255,255,.95)}
+@media (prefers-color-scheme:dark){.floating{--shelf:rgba(24,23,20,.95);--shelf-line:rgba(242,238,229,.16);--shelf-in:rgba(242,238,229,.06);--shelf-lip:rgba(242,238,229,.1)}}
+.floating #shelf{box-shadow:inset 0 0 0 .5px var(--shelf-line),inset 0 1px 0 var(--shelf-lip)}
+/* the second hairline, 3px inside the edge */
+.floating #shelf::before{content:"";position:absolute;inset:3px;border-radius:calc(var(--rad) - 3px);box-shadow:inset 0 0 0 .5px var(--shelf-in);pointer-events:none}
+/* the contact shadow on the screen beneath the shelf: one soft shadow, never moved per frame */
+#ground{display:none;position:absolute;left:9%;right:9%;bottom:6px;height:10px;border-radius:50%;background:rgba(13,12,10,.16);box-shadow:0 10px 30px 10px rgba(13,12,10,.2);pointer-events:none}
+.floating.e-bottom #ground{display:block}
+@media (prefers-color-scheme:dark){#ground{background:rgba(0,0,0,.35);box-shadow:0 10px 32px 12px rgba(0,0,0,.5)}}
+/* the baseline the icons stand on: a groove (a dark hairline with a light one under it) */
+.floating #shelf::after{left:16px;right:16px;bottom:calc(var(--pad) + 4px);height:1px;background:var(--shelf-line);box-shadow:0 1px 0 var(--shelf-lip)}
+.floating #row{padding:var(--pad) calc(var(--pad) + 4px) calc(var(--pad) + 8px)}
+/* depth on our own tiles (placeholders, stacks, Trash): a top highlight edge */
+.floating .ph,.floating .pile i{box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 0 0 .5px rgba(21,19,15,.14),0 1px 2px rgba(0,0,0,.18)}
+@media (prefers-color-scheme:dark){.floating .ph,.floating .pile i{box-shadow:inset 0 1px 0 rgba(255,255,255,.1),inset 0 0 0 .5px rgba(255,255,255,.1),0 1px 2px rgba(0,0,0,.5)}}
+/* the contact shadow under each icon: darker, and it grows with the icon (it lives inside the scaled box) */
+.floating .slot .ic::after{left:16%;right:16%;bottom:-2px;height:4px;opacity:.6}
+/* running: an emerald dot; in front: an emerald pill */
+.floating .dot{bottom:-11px;width:5px;height:5px;margin-left:-2.5px;border-radius:3px;background:var(--m-acc-ink)}
+.floating .slot.run .dot{opacity:.7} .floating .slot.front .dot{opacity:1;transform:scaleX(3.2)}
+/* separators: fine hairlines with room around them */
+.floating .sep{width:1px;height:calc(var(--size) * .62);margin:0 7px;background:var(--shelf-line)}
+.floating.e-left .sep,.floating.e-right .sep{width:calc(var(--size) * .62);height:1px;margin:7px 0}
+/* the label: a richer pill, the name and a quiet state chip, its pointer slides to stay on the icon */
+#tip{display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:12px;font:600 13px/1 var(--m-font);letter-spacing:-.005em}
+#tip b{font-weight:600}
+#tip small{margin:0;padding:3px 7px;border-radius:999px;font:600 10px/1 var(--m-font);letter-spacing:.02em;opacity:1;background:color-mix(in srgb,var(--m-on-solid) 14%,transparent)}
+.e-bottom #tip::after{width:10px;height:10px;margin-left:-5px;bottom:-4px;border-radius:2px;transform:translateX(var(--tx,0px)) rotate(45deg)}
+/* widgets: the clock in Instrument Serif at a proper size, battery and volume as refined mini gauges */
+.floating .wclk b{font-size:calc(var(--size) * .56);letter-spacing:-.02em}
+.floating .wclk small{margin-top:2px;font:600 9.5px/1.2 var(--m-font);letter-spacing:.09em;text-transform:uppercase;color:var(--m-fg3)}
+.floating .cell{width:30px;height:15px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--m-line2)}
+.floating .cell::after{top:5px;height:5px;right:-3px;width:2px;border-radius:0 1px 1px 0;background:var(--m-line2)}
+.floating .cell i{left:2px;top:2px;bottom:2px;width:26px;border-radius:3px;background:var(--m-fg)}
+.floating .cell.chg i{background:var(--m-acc)}
+.floating .wbat small,.floating .wvol small{font:600 10.5px/1 var(--m-font);color:var(--m-fg2);letter-spacing:.02em}
+.floating .vbar{width:44px;height:3px;border-radius:2px;background:var(--m-line2);overflow:visible}
+.floating .vbar i{border-radius:2px}
+.floating .vbar::after{content:"";position:absolute;top:50%;left:0;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--m-card);box-shadow:0 0 0 .5px var(--m-line2),0 1px 3px rgba(0,0,0,.3);transform:translateX(calc(var(--v,.5) * 44px));transition:transform .25s var(--m-ease)}
+.floating.e-left .vbar::after,.floating.e-right .vbar::after{transform:translateX(calc(var(--v,.5) * 30px))}

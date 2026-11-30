@@ -10,7 +10,7 @@ const Settings = require('../lib/settings.js'), M = require('../ui/magnify.js'),
 
 /* settings */
 const d = Settings.sanitize({});
-ok(d.edge === 'bottom' && d.size === 48 && d.magnify && d.theme === 'auto' && d.pinned.length > 3 && d.stacks[0].path === '~/Downloads', 'defaults are sane');
+ok(d.edge === 'bottom' && d.size === 56 && d.shelfStyle === 'floating' && d.magnify && d.theme === 'auto' && d.pinned.length > 3 && d.stacks[0].path === '~/Downloads', 'defaults are sane');
 ok(d.spaces === false && Settings.sanitize({ spaces: 1 }).spaces === true && Settings.exportSettings(Settings.sanitize({ spaces: true }), '1.1.0').settings.spaces === true, '1.1: the desktops strip is off by default, and its setting exports');
 const s = Settings.sanitize({ edge: 'top', size: 900, magnification: 9, theme: 'neon', pinned: ['/Applications/Safari.app', '/Applications/Safari.app', 7, ''], widgets: { clock: false, nope: true }, shortcuts: { toggle: 'Alt+Command+D; rm -rf' }, evil: 1 });
 ok(s.edge === 'bottom' && s.size === 96 && s.magnification === 2.4 && s.theme === 'auto', 'bad values are clamped or reset');

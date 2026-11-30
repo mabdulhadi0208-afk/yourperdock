@@ -13,6 +13,7 @@ const LOGF = '/tmp/ypd-hide13.log'; try { fs.unlinkSync(LOGF); } catch {}
 let fails = 0; const log = m => { console.log(m); fs.appendFileSync(LOGF, m + '\n'); };
 const ok = (c, m) => { log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const until = async (fn, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await fn(); if (v) return v; } catch {} await wait(40); } return null; };
 setTimeout(() => { log('TIMEOUT'); app.exit(1); }, 150000);
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
@@ -98,13 +99,23 @@ app.whenReady().then(async () => {
     move(700, 60); await wait(200); await js('__fake.reset(); __adv(500)');
     for (let i = 0; i < 8; i++) { move(pos[i][0], y); await wait(30); await js('__adv(10)'); }
     t = await taps(); ok(t.length >= 1 && t.length <= 2, `a fast sweep is rate limited, at most one tap per 60 ms (${t.length} taps over 8 icons in 80 ms)`);
-    // a click: level
+    // a click: level. First the dock must be fully shown and settled under the pointer (on a slow runner the sweep above
+    // can still be springing), then the click goes to where the icon IS now, the press is sampled over the whole press,
+    // and the tap is waited for.
     await js('__fake.reset(); __adv(500)');
-    w.webContents.sendInputEvent({ type: 'mouseDown', x: Math.round(pos[3][0]), y: Math.round(y), button: 'left', clickCount: 1 }); await wait(30);
-    ok(await js(`document.querySelectorAll('.slot.press').length === 1`), 'the icon gives under the click (a jelly press)');
-    w.webContents.sendInputEvent({ type: 'mouseUp', x: Math.round(pos[3][0]), y: Math.round(y), button: 'left', clickCount: 1 }); await wait(120);
-    t = await taps(); ok(t.includes('level'), `a click or launch is a level change (${t})`);
-    ok(await js(`document.querySelectorAll('.slot.press').length === 0`), 'and springs back on release');
+    move(pos[3][0], y); await wait(60);
+    ok(!!(await until(() => js('!__ypd.hidden && __ypd.hideSp.v === 0 && !__ypd.state.raf'), 5000)), 'before the click the dock is shown and settled');
+    const at = await js(`(() => { const el = __ypd.items.filter(i => i.kind === 'app')[3].el.querySelector('.ic'); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    move(at[0], at[1]); await wait(60);
+    await js(`window.__pressMax = 0; window.__pressOn = true; (() => { const f = () => { window.__pressMax = Math.max(window.__pressMax, document.querySelectorAll('.slot.press').length); if (window.__pressOn) requestAnimationFrame(f); }; requestAnimationFrame(f); })(); 1`);
+    w.webContents.sendInputEvent({ type: 'mouseDown', x: Math.round(at[0]), y: Math.round(at[1]), button: 'left', clickCount: 1 });
+    await until(() => js('window.__pressMax >= 1'), 1000); await wait(40);
+    w.webContents.sendInputEvent({ type: 'mouseUp', x: Math.round(at[0]), y: Math.round(at[1]), button: 'left', clickCount: 1 });
+    await wait(60); const pressMax = await js('window.__pressOn = false, window.__pressMax');
+    ok(pressMax === 1, `the icon gives under the click (a jelly press; ${pressMax} pressed at most)`);
+    t = await until(async () => { const k = await taps(); return k.includes('level') ? k : null; }, 3000) || await taps();
+    ok(t.includes('level'), `a click or launch is a level change (${t})`);
+    ok(!!(await until(() => js(`document.querySelectorAll('.slot.press').length === 0`), 2000)), 'and springs back on release');
     await wait(1500);
     // a file drag: generic when it crosses into the dock, when it moves onto a stack, and when the drop lands
     await js('__fake.reset(); __adv(500)');

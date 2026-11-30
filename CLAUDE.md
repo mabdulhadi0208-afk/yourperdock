@@ -36,7 +36,7 @@ name exactly YourperDock.
   `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
 - `native/`: `ypd-dock.swift` (the helper: fullscreen, app events, keep windows clear, window actions, the Dock guard,
   and since 1.1 Spaces (`CGSCopyManagedDisplaySpaces`, looked up at run time) with switching through the Mission Control
-  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), since 1.2 the lid angle (`lid` in and out), since 1.3 haptics (`haptic` in) and the edge watch (`edges` in, `edge` out), protocol 5,
+  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), since 1.2 the lid angle (`lid` in and out), since 1.3 haptics (`haptic` in) and the edge watch (`edges` in, `edge` out), since 1.4 the glass fold (`lidfx` in and out, `lidprobe` out), protocol 6,
   `--selftest` runs built-in checks), `dockwin.mm` (window add-on: `makeDock`, `catchesPointer`), `build.sh`.
 - 1.1: the dock window is click-through, and a drag from Finder sends it no mouse moves, so file drops only work because
   the helper says when a file drag is over a dock and `main.js` (`fileDragOver`) lets that window catch the pointer.
@@ -60,5 +60,20 @@ name exactly YourperDock.
   main (setting `haptics`, protocol 5, 50 ms limit) -> `{"cmd":"haptic","kind":...}` -> `NSHapticFeedbackManager` on
   the helper's main thread. `test/hide13.js` (timing on a fake clock, the edge, no flicker, haptic kinds in the dock) and
   `test/haptics13.js` (main and the fake helper) cover it.
+- 1.4, the glass fold (all native, in the helper): `LidTracker` (pure: rest angle = median of angles while open and still
+  over 2 s; starts more than 4 degrees below rest while falling; cancels above rest minus 2; checked by `--selftest`
+  `lidTracker`), `glassLook` (tilt to turn, frost, dark), `snapshot` (ScreenCaptureKit `SCScreenshotManager`, macOS 14,
+  built-in display, memory only; ScreenCaptureKit is weak-linked in `native/build.sh`), `GlassFold` (borderless click-through
+  window at the screen-saver level; a layer turned about the bottom edge with m34 perspective, three CIGaussianBlur copies
+  cross-faded, a CAGradientLayer for dark glass; CADisplayLink on macOS 14 else a 120 Hz timer, only while it moves).
+  `fxFeed` runs on every lid reading; `fxWake` drops it (or plays the unfold on Macs without a sensor); `fxPreview` plays
+  Settings' Preview. Sensor detection (`lidOpen`): any Apple product on usage page 0x20, usage 0x8A first, else a steady
+  plausible angle; report IDs 1, 0, 2; every candidate goes to `--selftest` (`lid.candidates`) and the log (`lidprobe`).
+  `main.js`: `onLidFx`, `glassOn()` (then the Electron ink overlay stays out), `lidGrant` (Screen Recording pane),
+  `lid:state`/`lid:grant`/`lid:fx`; without Screen Recording or macOS 14 the 1.2 ink fold is the fallback. Settings
+  shows "Follows your lid" or "Plays when you open the lid" and a Grant button. `test/lid14.js` covers it (fake helper
+  `fake:capture`, `fake:lidprobe`); `test/lid.js` runs with `YPD_FAKE_CAPTURE=none` (the ink fallback).
+- 1.4, the floating shelf: setting `shelfStyle` (floating, default, or classic) puts `floating` or `classic` on the dock's
+  body; the "1.4" block at the end of `ui/dock.css` (`#ground` is the one shadow under the shelf). New installs get size 56.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.

@@ -172,7 +172,7 @@ function setTip(it) {
   const t = $('#tip');
   if (!it || it.kind === 'sep' || it.kind === 'w' || it.kind === 'sp' || drag || openPop || ctxOpen) { if (tipItem) { tipItem = null; tipT = 0; kick(); } return; }
   if (tipItem !== it) { if (it.mag && !dropIt) haptic('alignment'); tipItem = it; const sub = it.kind === 'app' && it.run ? (it.front ? 'in front' : 'running') : it.recent ? 'recent' : it.kind === 'trash' && trashN > 0 ? `${trashN} item${trashN === 1 ? '' : 's'}` : '';
-    t.innerHTML = Y.esc(it.name) + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; if (tipT === 0) tipSp.v = Math.min(tipSp.v, .0); }
+    t.innerHTML = `<b>${Y.esc(it.name)}</b>` + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; if (tipT === 0) tipSp.v = Math.min(tipSp.v, .0); }
   tipT = 1; kick();
 }
 let tipW = 60, tipH = 24;
@@ -186,7 +186,8 @@ function placeTip(dt, off) {
   if (e === 'bottom') { x = tipX.v - tipW / 2; y = it.base + size - size * s - tipH - 12 - (s - 1) * 4 + rise; }
   else if (e === 'left') { x = it.base + size * s + 14 - rise; y = tipX.v - tipH / 2; }
   else { x = it.base + size - size * s - tipW - 14 + rise; y = tipX.v - tipH / 2; }
-  x = Math.max(6, Math.min(innerWidth - tipW - 6, x));
+  const want = x; x = Math.max(6, Math.min(innerWidth - tipW - 6, x));
+  if (e === 'bottom') { const tx = Math.max(-tipW / 2 + 12, Math.min(tipW / 2 - 12, want - x)).toFixed(1); if (t._tx !== tx) { t._tx = tx; t.style.setProperty('--tx', tx + 'px'); } }
   t.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`; t.style.opacity = Math.max(0, Math.min(1, tipSp.v)).toFixed(3);
 }
 
@@ -668,7 +669,8 @@ function popIn(el) { const ease = getComputedStyle(document.documentElement).get
 function applySettings(s) {
   const was = S; S = s || {}; Y.setSounds(S.sounds !== false);
   const root = document.documentElement; root.style.setProperty('--size', (S.size || 48) + 'px');
-  document.body.className = 'e-' + EDGE() + (S.motion === 'off' ? ' still' : '');
+  document.body.className = 'e-' + EDGE() + (S.motion === 'off' ? ' still' : '') + (S.shelfStyle === 'classic' ? ' classic' : ' floating');
+  if (was.shelfStyle !== S.shelfStyle) G = null;
   if (was.edge !== S.edge || was.size !== S.size) { G = null; for (const it of ITEMS) { it.css = null; } $('#shelf').style.transform = ''; if (G) G.shelfCss = null; }
   build(true); applyAuto(); clockStart();
 }

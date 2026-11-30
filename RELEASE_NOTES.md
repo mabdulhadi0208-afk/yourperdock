@@ -1,3 +1,15 @@
+## YourperDock 1.4.0: the glass fold
+
+- Close your MacBook and your desktop seems to stay right where it was while the glass tilts away over it: the picture keeps its place in space, frosts over as the lid comes down and darkens from the top, like glass. Open the lid and it is gone
+- It takes one picture of your built-in screen as the lid starts to close and keeps it only in memory; nothing is written to disk, and it is dropped the moment the lid opens
+- It needs Screen Recording (macOS 14 or later): Settings, Look and motion, Lid, Grant Screen Recording. Until you allow it, the ink fold from 1.2 plays instead
+- It learns the angle you normally sit at, and only starts when the lid really closes: a small nudge of the screen does nothing
+- The lid sensor is now found on more MacBooks, including the newest MacBook Pro, and YourperDock's log lists what it looked at if it still cannot find one
+- Macs without a lid sensor play the fold the other way round when you open the lid or wake the Mac, and Preview plays the whole close and open on any Mac
+- A floating shelf: the dock lifts off the screen edge on glass paper with an inner hairline, a soft shadow beneath and a baseline the icons stand on. Settings, Look and motion, Shelf: Floating or Classic
+- Bigger icons for new docks, a richer name label whose pointer stays on the icon, an emerald pill under the app in front, finer separators, the clock in serif, and refined battery and volume gauges
+- The intro and What's new show the glass fold, and the update card now tilts up into place like the lid opening
+
 ## YourperDock 1.3.0: quick to hide, and you can feel it
 
 - Auto-hide is on now, for new and updated docks alike: the dock slides away 0.2 seconds after your pointer leaves it, and comes back the instant you touch the screen edge. Resting on the edge keeps it up, with no flicker

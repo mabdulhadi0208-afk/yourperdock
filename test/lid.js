@@ -18,6 +18,7 @@ const node = process.env.YPD_NODE || 'node';
 const SHOTS = process.env.LID_SHOTS || '/tmp/ypd-lid-shots'; fs.mkdirSync(SHOTS, { recursive: true });
 const FLOG = path.join(os.tmpdir(), `ypd-lid-${process.pid}.log`); try { fs.unlinkSync(FLOG); } catch {}
 process.env.YPD_HELPER = `${node} ${path.join(__dirname, 'fake-helper.js')}`; process.env.YPD_FAKE_LOG = FLOG; process.env.YPD_NO_FILMS = '1';
+process.env.YPD_FAKE_CAPTURE = 'none';   // 1.4: no Screen Recording, so the 1.2 ink fold (the fallback) is what plays here
 process.env.YPD_TEST_SETTINGS = JSON.stringify({ introSeen: true, whatsNewSeen: require('../package.json').version });
 const L = require('../ui/lidmath.js');
 const T = require('./boot.js'); const { app, main } = T;
@@ -103,6 +104,7 @@ app.whenReady().then(async () => {
     ok(!(await s.webContents.executeJavaScript('getComputedStyle(document.getElementById("lidna")).display !== "none"')), 'on a Mac with the sensor Settings does not say it is unavailable');
 
     // a Mac without the sensor
+    main.helper.send({ cmd: 'fake:capture', ok: false, why: 'os' });   // and before macOS 14: no glass unfold either
     main.helper.send({ cmd: 'fake:nolid' }); main.patch({ lidAnimation: false }); await wait(150); main.patch({ lidAnimation: true });
     ok(!!(await until(() => main.lidSupported === false)), 'a Mac without the sensor is reported as unsupported');
     angle(40); main.helper.send({ cmd: 'fake:lidclose' }); await wait(500);
