@@ -116,7 +116,7 @@ function makeDock(d) {
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(UI('dock.html'), { query: { display: String(d.id) } });
   const rec = { win, display: d, shown: true, pill: null };
-  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); if (!safeMode) Native.makeDock(win, true); refreshApps('load'); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); if (!safeMode) Native.makeDock(win, true); refreshApps('load'); sendDropZones(); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
   win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
   docks.set(d.id, rec);
