@@ -1,7 +1,7 @@
 {
   "name": "yourperdock",
   "productName": "YourperDock",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "YourperDock: the perfect dock for your Mac, with Lumen's springs and Maison look.",
   "main": "main.js",
   "author": "YourperDock",
@@ -15,7 +15,7 @@
     "build": "electron-builder --mac dmg zip"
   },
   "devDependencies": {
-    "electron": "^33.4.11",
+    "electron": "^45.4.1",
     "electron-builder": "^25.0.0",
     "node-api-headers": "^1.9.0"
   },
@@ -24,7 +24,10 @@
     "productName": "YourperDock",
     "mac": {
       "category": "public.app-category.utilities",
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "extendInfo": {
         "LSUIElement": true,
         "NSAppleEventsUsageDescription": "YourperDock controls the volume and Music or Spotify from its widgets, and empties the Trash when you ask it to."
@@ -32,8 +35,18 @@
       "hardenedRuntime": false,
       "identity": null,
       "icon": "build/icon.icns",
-      "extraFiles": [{ "from": "native/bin/ypd-dock", "to": "MacOS/ypd-dock" }],
-      "extraResources": [{ "from": "native/bin/ypd-dockwin.node", "to": "native/ypd-dockwin.node" }]
+      "extraFiles": [
+        {
+          "from": "native/bin/ypd-dock",
+          "to": "MacOS/ypd-dock"
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "native/bin/ypd-dockwin.node",
+          "to": "native/ypd-dockwin.node"
+        }
+      ]
     },
     "files": [
       "main.js",
@@ -47,8 +60,22 @@
     ],
     "dmg": {
       "title": "YourperDock",
-      "window": { "width": 540, "height": 380 },
-      "contents": [{ "x": 140, "y": 190 }, { "x": 400, "y": 190, "type": "link", "path": "/Applications" }],
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 140,
+          "y": 190
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
       "icon": "build/icon.icns"
     },
     "npmRebuild": false,

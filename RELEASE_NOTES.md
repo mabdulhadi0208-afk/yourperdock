@@ -1,3 +1,9 @@
+## YourperDock 1.2.1: opens on every Mac
+
+- YourperDock opens again on the newest macOS, where 1.2.0 and earlier could close right after starting: it now runs on a much newer engine, the same one Lumen uses
+- A safe start: if a launch ever crashes, the next one opens a plain, steady dock instead of closing, and tries the full dock again later
+- If you could not open 1.2, the lid fold is waiting for you in Settings, Look and motion, Lid
+
 ## YourperDock 1.2.0: the lid fold
 
 - Close your MacBook and the screen folds shut along a hinge line, following the real angle of the lid degree by degree, and says good night as it closes

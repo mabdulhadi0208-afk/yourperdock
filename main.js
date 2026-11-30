@@ -108,14 +108,15 @@ function makeDock(d) {
     alwaysOnTop: true, skipTaskbar: true, focusable: false, fullscreenable: false, backgroundColor: '#00000000', enableLargerThanScreen: true,
     // a Dock, not a window: a non-activating panel left out of Mission Control. No frameRate cap anywhere: requestAnimationFrame
     // runs at the display's own refresh rate (120 Hz ProMotion, 144 to 240 Hz external screens).
-    ...(IS_MAC ? { type: 'panel', hiddenInMissionControl: true } : {}),
+    // safe mode (after a launch that crashed) leaves out the panel type, the dock window level and the window add-on
+    ...(IS_MAC && !safeMode ? { type: 'panel', hiddenInMissionControl: true } : {}),
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: false, spellcheck: false, backgroundThrottling: true } });
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
-  try { win.setAlwaysOnTop(true, IS_MAC ? 'dock' : 'floating'); } catch { win.setAlwaysOnTop(true, 'floating'); }
+  try { win.setAlwaysOnTop(true, IS_MAC && !safeMode ? 'dock' : 'floating'); } catch { win.setAlwaysOnTop(true, 'floating'); }
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(UI('dock.html'), { query: { display: String(d.id) } });
   const rec = { win, display: d, shown: true, pill: null };
-  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); Native.makeDock(win, true); refreshApps('load'); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); if (!safeMode) Native.makeDock(win, true); refreshApps('load'); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
   win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
   docks.set(d.id, rec);
@@ -422,6 +423,35 @@ function applySettings(before) {
   updateTicks();
 }
 
+/* ------------------------------------------------------------------ launch guard (1.2.1)
+   A marker is written before the dock windows are made and removed once they have been up for a few seconds. If it is
+   still there at the next launch, that launch died while starting (a hard crash cannot be caught), so this launch starts
+   in safe mode: plain floating windows without the panel type, the dock level or the native window add-on. After two
+   clean launches in safe mode the full dock is tried once more; if that crashes too, safe mode stays. */
+let safeMode = false;
+const guardPath = () => path.join(app.getPath('userData'), 'launch-guard.json');
+function launchGuardStart() {
+  if (TEST || SELFTEST) return;
+  try {
+    let g = {}; try { g = JSON.parse(fs.readFileSync(guardPath(), 'utf8')) || {}; } catch {}
+    if (g.starting) g.crashes = (g.crashes || 0) + 1;
+    // one crash: safe mode for two launches, then the full dock is tried once more; a second crash keeps safe mode
+    safeMode = (g.crashes || 0) >= 2 || ((g.crashes || 0) === 1 && (g.safeOk || 0) < 2);
+    g.starting = true; g.at = Date.now();
+    fs.mkdirSync(path.dirname(guardPath()), { recursive: true });
+    fs.writeFileSync(guardPath(), JSON.stringify(g));
+    log('launch guard', safeMode ? 'safe mode (the last launch crashed)' : 'normal', JSON.stringify(g));
+  } catch (e) { log('launch guard', e); }
+}
+function launchGuardDone() {
+  if (TEST || SELFTEST) return;
+  try {
+    let g = {}; try { g = JSON.parse(fs.readFileSync(guardPath(), 'utf8')) || {}; } catch {}
+    if (safeMode) { g.safeOk = (g.safeOk || 0) + 1; g.starting = false; fs.writeFileSync(guardPath(), JSON.stringify(g)); }
+    else fs.rmSync(guardPath(), { force: true });
+  } catch (e) { log('launch guard', e); }
+}
+
 /* ------------------------------------------------------------------ boot */
 if (!TEST && !app.requestSingleInstanceLock()) { app.quit(); }
 else {
@@ -437,7 +467,9 @@ else {
     // a backup left over means the last run ended without putting Apple's Dock back (and the helper could not either)
     if (S.macDockBackup && !(S.hideMacDock && S.macDockConfirmed)) { log('macdock: restoring a Dock left hidden by the last run'); await macDock.restore().catch(e => log(e)); }
     nativeTheme.themeSource = S.theme === 'paper' ? 'light' : S.theme === 'ink' ? 'dark' : 'system';
+    launchGuardStart();
     makeTray(); placeDocks(); registerShortcuts();
+    setTimeout(launchGuardDone, 6000);
     screen.on('display-added', placeDocks); screen.on('display-removed', placeDocks); screen.on('display-metrics-changed', placeDocks);
     try { powerMonitor.on('resume', () => setTimeout(() => macDock.recheck().catch(() => {}), 1500)); powerMonitor.on('unlock-screen', () => setTimeout(() => macDock.recheck().catch(() => {}), 1500)); } catch {}
     syncMacDock().catch(e => log('macdock', e));
