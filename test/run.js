@@ -2,7 +2,7 @@
 // display. Prints one summary line per test and exits non-zero if any failed.  node test/run.js [names...] | shots | shots1x
 const { spawnSync } = require('child_process'); const path = require('path');
 const NODE = ['unit', 'macdock', 'updater-stall'];
-const ELECTRON = ['smoke', 'dockfeel', 'gestures', 'helper11', 'lag', 'flow', 'whatsnew'];
+const ELECTRON = ['smoke', 'dockfeel', 'gestures', 'helper11', 'lid', 'lag', 'flow', 'whatsnew'];
 // shots: the 2x (Retina) screenshots, test/shots2x.js; shots1x: the same at 1x, test/shots.js
 let want = process.argv.slice(2); if (want[0] === 'shots') want = ['shots2x']; else if (want[0] === 'shots1x') want = ['shots'];
 const list = want.length ? want : [...NODE, ...ELECTRON];

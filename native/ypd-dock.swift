@@ -21,10 +21,13 @@
 //      {"cmd":"spacego","id":42}                        1.1: switch to that Space with the Mission Control shortcuts
 //      {"cmd":"dropzones","rects":[{"id":1,"x":0,"y":900,"w":800,"h":180}]}
 //                                                       1.1: where the docks are, for file drags (an empty list stops watching)
-// Out: {"ev":"ready","ax":true,"protocol":3,"fps":120,"spaces":true}
+//      {"cmd":"lid","on":true}                          1.2: read the hinge angle (on) or stop reading it (off)
+// Out: {"ev":"ready","ax":true,"protocol":4,"fps":120,"spaces":true,"lid":true}   ("lid": this helper knows the lid command)
 //      {"ev":"fullscreen","on":true}  {"ev":"apps","why":"launch"}  {"ev":"guarded","n":10}  {"ev":"ax","on":false}
 //      {"ev":"spaces","ok":true,"displays":[{"display":"Main","spaces":[{"id":4,"n":1,"full":false,"current":true}]}],"switch":"number"}
 //      {"ev":"spacego","ok":false,"why":"ax"}       {"ev":"filedrag","id":1}  ({"id":null} when it leaves or ends)
+//      {"ev":"lid","supported":true,"angle":104}    1.2: each new hinge angle ({"supported":false} on a Mac without the sensor)
+//      {"ev":"lidclose","why":"clamshell"}           {"ev":"lidwake","why":"screens"}   the real close, and the wake after it
 //
 // Why file drags need the helper: the dock window lets the pointer through to the apps behind it except while the pointer
 // is over the dock, and Electron only learns that from forwarded mouse moves. During a drag from Finder macOS sends no
@@ -32,18 +35,20 @@
 // drags (a global mouse monitor, which needs no permission), and while a drag carrying files is over a dock it says so;
 // YourperDock then lets that dock window catch the pointer, so the drop lands on the icon under it.
 //
-// Idle cost: none. No timers and no display links; only Accessibility observers, workspace notifications, and (while a
+// Idle cost: none. No display links, and no timers except the lid reader while the lid animation is on (1.2, see below); only Accessibility observers, workspace notifications, and (while a
 // dock exists) a mouse monitor that wakes only while a mouse button is held and dragged.
 // "fps" is the main screen's maximumFramesPerSecond, for Settings; nothing here is paced by it.
 //
-// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":3,"fps":N,"spaces":{...},"checks":{...}}
+// CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":4,"fps":N,"spaces":{...},"lid":{...},"checks":{...}}
 //      and exit 0 when every built-in check passes (exit 1 otherwise)
 import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import IOKit
+import IOKit.hid
 
-let PROTOCOL = 3
+let PROTOCOL = 4
 func emit(_ obj: [String: Any]) {
     guard JSONSerialization.isValidJSONObject(obj), let d = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
     var bytes = [UInt8](d); bytes.append(10)
@@ -402,6 +407,131 @@ func watchDrags(_ on: Bool) {
     }
 }
 
+// MARK: - the lid angle (1.2)
+
+// Apple silicon MacBooks have a hinge sensor that shows up as a HID device: Apple's vendor ID, product 0x8104, usage page
+// 0x0020 (Sensor), usage 0x008A (Orientation). Its feature report 1 carries the angle in degrees as a little-endian 16-bit
+// number after the report ID (the layout the open-source LidAngleSensor tool found; Apple does not document it, so every
+// read is checked and anything odd means "unsupported"). Desktop Macs, Intel Macs and MacBooks without the sensor answer
+// "unsupported" and nothing here runs. It polls only while YourperDock asks (Settings, Lid animation): 4 times a second at
+// rest, 15 while the lid is under 110 degrees, and at the display's rate while the angle is moving.
+let LID_VENDOR = 0x05AC, LID_PRODUCT = 0x8104, LID_USAGE_PAGE = 0x0020, LID_USAGE = 0x008A
+// the angle from a feature report (pure, checked by the self test): report ID first, then the angle, low byte first
+func lidAngle(_ b: [UInt8], _ n: Int) -> Int? {
+    guard n >= 3, b.count >= 3 else { return nil }
+    let a = Int(UInt16(b[1]) | (UInt16(b[2]) << 8))
+    return a <= 360 ? a : nil
+}
+// seconds until the next read (pure): fast while it moves, a little faster near closed, slow at rest
+func lidInterval(angle: Int, movedAgo: Double, fps: Int) -> Double {
+    if movedAgo < 1.0 { return 1.0 / Double(max(30, min(240, fps))) }
+    if angle < 110 { return 1.0 / 15.0 }
+    return 0.25
+}
+var lidMgr: IOHIDManager? = nil
+var lidDev: IOHIDDevice? = nil
+var lidOn = false
+var lidTimer: Timer? = nil
+var lidLast = -1
+var lidMovedAt = -100.0
+var lidFails = 0
+var lidSupportedOnce = false
+
+func lidReport(_ d: IOHIDDevice) -> Int? {
+    var buf = [UInt8](repeating: 0, count: 8)
+    var len = CFIndex(buf.count)
+    let r = IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, CFIndex(1), &buf, &len)
+    guard r == kIOReturnSuccess else { return nil }
+    return lidAngle(buf, Int(len))
+}
+func lidOpen() -> Bool {
+    if lidDev != nil { return true }
+    let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
+    let match: [String: Any] = ["VendorID": LID_VENDOR, "ProductID": LID_PRODUCT, "PrimaryUsagePage": LID_USAGE_PAGE, "PrimaryUsage": LID_USAGE]
+    IOHIDManagerSetDeviceMatching(m, match as CFDictionary)
+    guard IOHIDManagerOpen(m, IOOptionBits(0)) == kIOReturnSuccess else { return false }
+    guard let set = IOHIDManagerCopyDevices(m) else { IOHIDManagerClose(m, IOOptionBits(0)); return false }
+    for any in (set as NSSet).allObjects {
+        let d = any as! IOHIDDevice
+        if lidReport(d) != nil { lidMgr = m; lidDev = d; return true }
+    }
+    IOHIDManagerClose(m, IOOptionBits(0))
+    return false
+}
+func lidClose() {
+    lidTimer?.invalidate(); lidTimer = nil
+    if let m = lidMgr { IOHIDManagerClose(m, IOOptionBits(0)) }
+    lidMgr = nil; lidDev = nil; lidLast = -1; lidFails = 0
+}
+func lidSchedule(_ s: Double) {
+    if let t = lidTimer, abs(t.timeInterval - s) < 0.0001 { return }
+    lidTimer?.invalidate()
+    let t = Timer(timeInterval: s, repeats: true) { _ in lidTick() }
+    t.tolerance = s >= 0.2 ? 0.05 : 0
+    RunLoop.main.add(t, forMode: .common)
+    lidTimer = t
+}
+func lidTick() {
+    guard lidOn, let d = lidDev else { return }
+    guard let a = lidReport(d) else {
+        lidFails += 1
+        if lidFails >= 8 { lidClose(); lidOn = false; emit(["ev": "lid", "supported": false, "why": "read"]) }
+        return
+    }
+    lidFails = 0
+    let now = ProcessInfo.processInfo.systemUptime
+    if a != lidLast {
+        if lidLast >= 0 { lidMovedAt = now }
+        lidLast = a
+        emit(["ev": "lid", "supported": true, "angle": a])
+    }
+    lidSchedule(lidInterval(angle: a, movedAgo: now - lidMovedAt, fps: screenFps()))
+}
+func lidSet(_ on: Bool) {
+    if !on {
+        // off: stop reading. Settings still needs to know whether this Mac has the sensor, so look once (open, close).
+        lidOn = false; lidClose()
+        if !lidSupportedOnce { lidSupportedOnce = lidOpen(); lidClose() }
+        emit(["ev": "lid", "supported": lidSupportedOnce, "on": false]); return
+    }
+    if lidOn { lidLast = -1; lidTick(); return }
+    if lidOpen() {
+        lidOn = true; lidSupportedOnce = true; watchClamshell()
+        lidLast = -1; lidTick()
+    } else { emit(["ev": "lid", "supported": false, "why": "nodevice"]) }
+}
+
+// The real close: macOS says the clamshell closed (IOPMrootDomain's kIOPMMessageClamshellStateChange, bit 0 of the
+// argument), or the displays go to sleep, or the Mac goes to sleep. YourperDock then finishes the fold; on wake it resets.
+let kClamshellMsg: UInt32 = 0xE0034100   // iokit_family_msg(sub_iokit_powermanagement, 0x100)
+var pmPort: IONotificationPortRef? = nil
+var pmNotifier: io_object_t = 0
+func clamshell(_ closed: Bool) {
+    guard lidOn else { return }
+    if closed { emit(["ev": "lidclose", "why": "clamshell"]) } else { lidWake("clamshell") }
+}
+func lidWake(_ why: String) {
+    guard lidOn else { return }
+    emit(["ev": "lidwake", "why": why])
+    lidLast = -1; lidMovedAt = ProcessInfo.processInfo.systemUptime; lidTick()
+}
+func watchClamshell() {
+    if pmPort != nil { return }
+    let root = IOServiceGetMatchingService(mach_port_t(0), IOServiceMatching("IOPMrootDomain"))
+    if root == 0 { return }
+    defer { IOObjectRelease(root) }
+    guard let port = IONotificationPortCreate(mach_port_t(0)) else { return }
+    IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+    let cb: IOServiceInterestCallback = { _, _, type, arg in
+        if type != kClamshellMsg { return }
+        let closed = (UInt(bitPattern: arg) & 1) != 0
+        DispatchQueue.main.async { clamshell(closed) }
+    }
+    var n: io_object_t = 0
+    if IOServiceAddInterestNotification(port, root, "IOGeneralInterest", cb, nil, &n) == kIOReturnSuccess { pmPort = port; pmNotifier = n }
+    else { IONotificationPortDestroy(port) }
+}
+
 // MARK: - self test (CI runs it on the Mac runner)
 
 func selfChecks() -> [String: Bool] {
@@ -412,6 +542,9 @@ func selfChecks() -> [String: Bool] {
     let sp = parseSpaces(sample)
     c["spacesParse"] = sp.count == 3 && sp[1].full && sp[2].current && !sp[0].current
     c["arrowSteps"] = arrowSteps(sp, to: 3) == -2 && arrowSteps(sp, to: 5) == 0 && arrowSteps(sp, to: 77) == nil
+    c["lidAngle"] = lidAngle([1, 0x5A, 0x00, 0, 0, 0, 0, 0], 3) == 90 && lidAngle([1, 0x2C, 0x01], 3) == 300 && lidAngle([1, 0xFF, 0xFF], 3) == nil && lidAngle([1, 5], 2) == nil
+    c["lidPace"] = lidInterval(angle: 120, movedAgo: 10, fps: 120) == 0.25 && lidInterval(angle: 80, movedAgo: 10, fps: 120) == 1.0 / 15.0
+        && abs(lidInterval(angle: 130, movedAgo: 0.1, fps: 120) - 1.0 / 120.0) < 1e-9 && abs(lidInterval(angle: 40, movedAgo: 0.1, fps: 1000) - 1.0 / 240.0) < 1e-9
     c["hotkeyFlags"] = hotkeyFlags(262144) == [.maskControl] && hotkeyFlags(8650752) == [.maskControl, .maskSecondaryFn]
     return c
 }
@@ -454,6 +587,8 @@ func handle(_ line: String) {
             return rect.width > 0 && rect.height > 0 ? (id: id, r: rect) : nil
         }
         watchDrags(!dropRects.isEmpty)
+    case "lid":
+        lidSet((o["on"] as? Bool) ?? false)
     default: break
     }
 }
@@ -465,7 +600,9 @@ if CommandLine.arguments.contains("--selftest") {
     let sp = spacesReport()
     let spaces: [String: Any] = ["api": cgsMain != nil && cgsCopySpaces != nil, "readable": (sp["ok"] as? Bool) ?? false,
                                  "count": ((sp["displays"] as? [[String: Any]])?.first?["spaces"] as? [Any])?.count ?? 0, "switch": switchMode()]
-    emit(["ok": allOk, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps(), "spaces": spaces, "checks": checks])
+    var lid: [String: Any] = ["supported": false]
+    if lidOpen() { lid = ["supported": true, "angle": lidDev.flatMap { lidReport($0) } ?? -1]; lidClose() }
+    emit(["ok": allOk, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps(), "spaces": spaces, "lid": lid, "checks": checks])
     exit(allOk ? 0 : 1)
 }
 
@@ -483,6 +620,11 @@ nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: ni
     reportFullscreenSoon()
     if spacesOn { emit(spacesReport()) }
 }
+// 1.2: the real close and the wake, for the lid animation (only while it is on)
+nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in if lidOn { emit(["ev": "lidclose", "why": "screens"]) } }
+nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in if lidOn { emit(["ev": "lidclose", "why": "sleep"]) } }
+nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in lidWake("screens") }
+nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in lidWake("wake") }
 nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { n in
     if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let o = observers.removeValue(forKey: a.processIdentifier) {
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .defaultMode)
@@ -511,7 +653,7 @@ Thread {
     DispatchQueue.main.async { restoreMacDock(); exit(0) }
 }.start()
 
-emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps(), "spaces": cgsMain != nil && cgsCopySpaces != nil])
+emit(["ev": "ready", "ax": axOn, "protocol": PROTOCOL, "fps": screenFps(), "spaces": cgsMain != nil && cgsCopySpaces != nil, "lid": true])
 reportFullscreen(force: true)
 // 1.1: an NSApplication event loop (never shown: no Dock icon, no menu bar) instead of a bare run loop, because global
 // mouse monitors are delivered through the application's event queue. Notifications and observers run the same way.

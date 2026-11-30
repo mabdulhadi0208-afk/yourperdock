@@ -18,7 +18,7 @@ const SECTIONS = [
   ['dock', 'Dock', 'dock', 'Where it sits, how big it is and how it swells.'],
   ['apps', 'Apps and stacks', 'stack', 'What lives on the shelf: recent apps, folders you keep close, and the Trash.'],
   ['widgets', 'Widgets', 'clock', 'Small live things at the end of the dock. They rest whenever the dock is hidden.'],
-  ['look', 'Look and motion', 'paint', 'Paper, ink, or whatever your Mac is wearing.'],
+  ['look', 'Look and motion', 'paint', 'Paper, ink, or whatever your Mac is wearing, and how it says good night.'],
   ['keys', 'Shortcuts', 'keyboard', 'Reach the dock from anywhere.'],
   ['updates', 'Updates', 'refresh', 'New versions arrive on their own, and you choose when to restart.'],
   ['about', 'About', 'info', 'Your settings, the intro and what is new.'],
@@ -59,7 +59,9 @@ function pages() {
       <div class="sec"><h2>Motion</h2>
       ${row('Springs', 'Jelly is lively, calm barely overshoots, off is instant.', seg('motion', [['jelly', 'Jelly'], ['calm', 'Calm'], ['off', 'Off']]))}
       ${row('Frame rate', `Runs at your display's refresh rate (up to 240 Hz).`, `<span class="hz" id="hz">${INFO.fps} Hz</span>`)}
-      ${row('Interface sounds', 'Soft ticks on hover, press, drop and remove.', tg('sounds'))}</div>`,
+      ${row('Interface sounds', 'Soft ticks on hover, press, drop and remove.', tg('sounds'))}</div>
+      <div class="sec lidsec" id="lidsec"><h2>Lid</h2>
+      <div class="row lidrow"><div class="lab"><b>Lid animation</b><small>As you close your MacBook the screen folds shut along a hinge line, following the lid degree by degree, and says good night. Opening it parts the fold again.</small><span class="na" id="lidna">Not available on this Mac</span></div><div class="ctl actions"><button class="btn flow" id="lidpv">${Y.ic('lid')}Preview</button>${tg('lidAnimation')}</div></div></div>`,
     keys: `<div class="sec"><h2>Shortcuts</h2>
       ${row('Show or hide the dock', '', `<button class="key flow" data-sc="toggle"></button>`)}
       ${row('Focus the dock', 'Then use the arrow keys, Return to open, Escape to leave.', `<button class="key flow" data-sc="focus"></button>`)}
@@ -121,6 +123,7 @@ function wire() {
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   on('addStack', async () => { const p = await api?.pickFolder?.(); if (p && !S.stacks.some(s => s.path === p)) { await set('stacks', [...S.stacks, { path: p, view: 'fan' }]); toast('Added to the dock'); } });
   on('checkNow', async () => { await api?.updater('check'); toast('Checking for updates'); });
+  on('lidpv', async () => { await api?.lidPreview?.(); toast('Previewing the lid animation'); });
   on('intro', () => api?.playIntro()); on('wn', () => api?.playWhatsNew());
   on('exp', async () => { const r = await api?.exportSettings(); if (r?.ok) toast(r.file ? 'Settings exported' : 'Settings ready to export'); });
   on('imp', async () => { const r = await api?.importSettings(); if (r?.ok) { S = r.settings; paint(); toast('Settings imported'); } else if (r?.error) toast(r.error); });
@@ -134,6 +137,7 @@ function paint() {
   document.querySelectorAll('input[type=range]').forEach(r => { if (document.activeElement !== r) r.value = get(r.dataset.k); paintRange(r); });
   const d = $('select[data-k="display"]'); if (d) d.value = String(S.display);
   document.querySelectorAll('.key').forEach(k => { if (!k.classList.contains('rec')) k.textContent = pretty(S.shortcuts?.[k.dataset.sc]); });
+  const ls = $('#lidsec'); if (ls) { const na = INFO.lid === false; ls.classList.toggle('off', na); const t = ls.querySelector('.tg'); if (t) { t.disabled = na; if (na) { t.classList.remove('on'); t.setAttribute('aria-checked', 'false'); } } }
   const np = $('#npins'); if (np) np.textContent = `${(S.pinned || []).length} kept`;
   const st = $('#stacks'); if (st) st.innerHTML = (S.stacks || []).map((s, i) => `<div class="stk">${Y.ic(/download/i.test(s.path) ? 'down' : 'folder')}<div class="p">${Y.esc(s.path.split('/').pop() || s.path)}<small>${Y.esc(s.path)}</small></div>${seg('stack.' + i, [['fan', 'Fan'], ['grid', 'Grid']]).replace('data-k="stack.', 'data-i="' + i + '" data-k="stack.')}<button class="btn flow" data-rm="${i}">Remove</button></div>`).join('') || '<div class="stk"><div class="p">No stacks yet</div></div>';
   document.querySelectorAll('#stacks .seg').forEach(s => { const i = +s.dataset.i; s.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.stacks[i].view); b.onclick = () => set('stacks', S.stacks.map((x, j) => j === i ? { ...x, view: b.dataset.v } : x)); }); requestAnimationFrame(() => placeSeg(s, true)); });
@@ -177,6 +181,7 @@ let toastT = 0; function toast(m) { const t = $('#toast'); t.textContent = m; t.
   build(); go(new URLSearchParams(location.search).get('s') || 'dock', true);
   api?.on('settings:update', s => { S = s; paint(); });
   api?.on('settings:section', s => go(s));
+  api?.on('lid:support', v => { INFO.lid = v; paint(); });
 })();
 window.__settings = { go, get S() { return S; } };
 })();

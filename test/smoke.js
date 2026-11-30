@@ -33,6 +33,9 @@ app.whenReady().then(async () => {
     ok(imp.ok && main.S.size === 60, 'import applies at once');
     ok(!!(await until(() => dock.webContents.executeJavaScript('getComputedStyle(document.documentElement).getPropertyValue("--size").trim()==="60px"'))), 'the dock repaints live from Settings');
     sw.destroy();
+    // the updater's own first check runs 3 s after boot and settles the card's state; let it finish first, so it cannot
+    // overwrite the test state while the card is checked (a race that depended on how fast the steps above ran)
+    await until(() => process.uptime() > 4.5 && main.Updater.actions.state().status !== 'checking', 15000); await wait(300);
     main.Updater._test('ready'); const card = await until(() => find(/update\.html/)); ok(!!card, 'the update card opens');
     ok(!!(await until(() => card.webContents.executeJavaScript('document.getElementById("go").textContent==="Restart now"'))), 'the update card offers Restart now when an update is ready');
     main.Updater.actions.close();

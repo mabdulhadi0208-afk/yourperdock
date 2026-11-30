@@ -23,6 +23,12 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
 - **Desktops.** An optional strip of your Spaces with the current one marked (Settings, Widgets). Click one to go there:
   YourperDock presses your Mission Control shortcut for it (Switch to Desktop N when it is on, else Move left or right a
   space), which needs Accessibility. If macOS does not say which Spaces you have, the strip hides.
+- **The lid fold (1.2).** Close your MacBook and the screen folds shut along a hinge line: two ink panels sweep in from
+  the top and the bottom with an emerald hairline on their edges, the desktop dims and recedes, and "Good night" settles on
+  the ink just before the lid shuts. It follows the real hinge angle (the native helper reads the lid sensor on Apple
+  silicon MacBooks that have one), finishes cleanly when the Mac actually sleeps, and parts again when you open the lid.
+  The overlay window only exists while the lid is closing. Settings, Look and motion, Lid turns it off, and Preview plays
+  it on any Mac. Macs without the sensor show Not available on this Mac.
 - **Placement.** Bottom, left or right; the main display, one display or all of them; size and magnification sliders;
   a calm auto-hide that rises with a gentle overshoot. Optionally hides the macOS Dock while it runs, and always puts it
   back exactly as it was: on quit, on a crash or kill (the native helper holds the way back), and on the next start.

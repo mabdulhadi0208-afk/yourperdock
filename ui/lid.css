@@ -1,0 +1,25 @@
+/* YourperDock 1.2: the fold. A click-through overlay on the built-in display, alive only while the lid is closing. Two ink
+   panels sweep in from the top and the bottom and meet at a hinge line across the middle; their leading edges carry an
+   emerald hairline and one soft shadow. The desktop behind dims a little and recedes (an ink mat closes in from the sides,
+   since the real desktop cannot be scaled). At the very end "Good night" settles on the ink. Transform and opacity only:
+   ui/lid.js writes one transform or opacity per element per frame, and nothing here transitions or loops. */
+html,body{height:100%;margin:0;overflow:hidden;background:transparent;pointer-events:none;-webkit-user-select:none;user-select:none}
+.fold{position:fixed;inset:0;--ink:#0d0c0a;--hair:#1f6b52;contain:strict}
+@media (prefers-color-scheme:dark){.fold{--hair:#5fae8f}}
+.fold>*{position:absolute;display:block}
+.dim{inset:0;background:var(--ink);opacity:0}
+/* the recede: 2% of the width from each side, so the desktop reads about .96 of its size */
+.mat{top:0;bottom:0;width:2vw;background:var(--ink);transform:scaleX(0)}
+.mat.l{left:0;transform-origin:0 50%}.mat.r{right:0;transform-origin:100% 50%}
+.pn{left:0;right:0;height:50vh;background:var(--ink)}
+.pn.top{top:0;transform:translate3d(0,-101%,0);box-shadow:0 22px 46px -24px rgba(0,0,0,.55)}
+.pn.bot{bottom:0;transform:translate3d(0,101%,0);box-shadow:0 -22px 46px -24px rgba(0,0,0,.55)}
+.pn .lead{position:absolute;left:0;right:0;height:1px;background:var(--hair)}
+.pn.top .lead{bottom:0}.pn.bot .lead{top:0}
+.hinge{left:22%;right:22%;top:calc(50vh - .5px);height:1px;background:var(--hair);transform:scaleX(0);opacity:0}
+.gn{left:0;right:0;top:calc(50vh - 86px);display:grid;justify-items:center;gap:44px;opacity:0;color:#f2eee5;text-align:center}
+.gn b{font:400 64px/1 var(--m-serif);letter-spacing:-.015em}
+.gn b em{font-style:italic;color:#5fae8f}
+.gn small{font:600 10px/1 var(--m-font);letter-spacing:.34em;text-transform:uppercase;color:#857e71}
+/* reduced motion: a plain fade to ink, nothing slides */
+.fold.calm .pn,.fold.calm .mat,.fold.calm .hinge{display:none}

@@ -1,4 +1,7 @@
-// A stand-in for native/ypd-dock that speaks the same JSON-lines protocol (protocol 3), for tests on any OS.
+// A stand-in for native/ypd-dock that speaks the same JSON-lines protocol (protocol 4), for tests on any OS.
+// 1.2: the lid. {"cmd":"lid","on":true} answers supported (angle 120) unless YPD_FAKE_LID=none (a Mac without the
+// sensor); tests then push angles with {"cmd":"fake:lid","angle":N} and the real close and wake with fake:lidclose and
+// fake:lidwake. Like the real helper it sends nothing about the lid unless asked, and nothing at all while it is off.
 // Instead of running `defaults` and `killall Dock`, it appends what it would run to $YPD_FAKE_LOG as JSON lines:
 //   {"got":{...}}             every command it received
 //   {"run":["defaults",...]}  every command it runs when the guard fires
@@ -8,7 +11,7 @@ const fs = require('fs');
 const LOG = process.env.YPD_FAKE_LOG || '/tmp/ypd-fake-helper.log';
 const rec = (o) => { try { fs.appendFileSync(LOG, JSON.stringify(o) + '\n'); } catch {} };
 const emit = (o) => { try { process.stdout.write(JSON.stringify(o) + '\n'); } catch {} };
-let guard = [], spacesOn = false, cur = 11, zones = [];
+let guard = [], spacesOn = false, cur = 11, zones = [], lidOn = false, LID = process.env.YPD_FAKE_LID !== 'none';
 const SP = [{ id: 11, full: false }, { id: 12, full: false }, { id: 19, full: true }, { id: 13, full: false }];
 const spaces = () => { if (process.env.YPD_FAKE_SPACES === 'none') return { ev: 'spaces', ok: false, why: 'unreadable' }; let n = 0;
   return { ev: 'spaces', ok: true, switch: 'number', displays: [{ display: 'Main', spaces: SP.map(s => ({ id: s.id, n: s.full ? 0 : ++n, full: s.full, current: s.id === cur })) }] }; };
@@ -30,11 +33,16 @@ process.stdin.on('data', (d) => {
     else if (o.cmd === 'spaces') { if (typeof o.on === 'boolean') spacesOn = o.on; if (spacesOn || o.on === undefined) emit(spaces()); }
     else if (o.cmd === 'spacego') { if (SP.some(s => s.id === o.id)) { cur = o.id; emit({ ev: 'spacego', ok: true, how: 'number' }); if (spacesOn) emit(spaces()); } else emit({ ev: 'spacego', ok: false, why: 'gone' }); }
     else if (o.cmd === 'dropzones') { zones = Array.isArray(o.rects) ? o.rects : []; }
+    else if (o.cmd === 'lid') { lidOn = !!o.on && LID; if (o.on && !LID) emit({ ev: 'lid', supported: false, why: 'nodevice' }); else if (lidOn) emit({ ev: 'lid', supported: true, angle: 120 }); else emit({ ev: 'lid', supported: LID, on: false }); }
+    else if (o.cmd === 'fake:nolid') { LID = false; lidOn = false; }   // become a Mac without the sensor
+    else if (o.cmd === 'fake:lid') { if (lidOn) emit({ ev: 'lid', supported: true, angle: o.angle }); }
+    else if (o.cmd === 'fake:lidclose') { if (lidOn) emit({ ev: 'lidclose', why: 'clamshell' }); }
+    else if (o.cmd === 'fake:lidwake') { if (lidOn) emit({ ev: 'lidwake', why: 'screens' }); }
     else if (o.cmd === 'fake:filedrag') emit({ ev: 'filedrag', id: o.id == null ? null : o.id });
   }
 });
 process.stdin.on('end', () => restore('eof'));
 process.stdin.on('error', () => restore('eof'));
 process.on('SIGTERM', () => restore('signal'));
-emit({ ev: 'ready', ax: false, protocol: 3, fps: 120, spaces: true });
+emit({ ev: 'ready', ax: false, protocol: 4, fps: 120, spaces: true, lid: true });
 emit({ ev: 'fullscreen', on: false });

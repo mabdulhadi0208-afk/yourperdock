@@ -12,6 +12,7 @@ const Native = require('./lib/native.js');
 const { MacDock } = require('./lib/macdock.js');
 const WhatsNew = require('./lib/whatsnew.js');
 const Updater = require('./lib/updater.js');
+const LidMath = require('./ui/lidmath.js');
 const IS_MAC = process.platform === 'darwin';
 const TEST = !!process.env.YPD_TEST, SELFTEST = process.env.YPD_SELFTEST || '';
 const UI = (f) => path.join(__dirname, 'ui', f);
@@ -67,18 +68,21 @@ let cleaned = false;
 function cleanExit(keepMacDock) { if (cleaned) return; cleaned = true; if (keepMacDock !== true) { try { macDock.restoreSync(); } catch (e) { log('restore on quit failed', e); } } else log('restarting into an update: the macOS Dock stays hidden through the swap'); try { helper && helper.stop(); } catch {} saveNow(); }
 
 /* ------------------------------------------------------------------ the native helper */
-let helper = null, inFs = false, helperFps = 0, appsT = null, helperProtocol = 0, helperSpaces = false;
+let helper = null, inFs = false, helperFps = 0, appsT = null, helperProtocol = 0, helperSpaces = false, helperLid = false;
 function startHelper() {
   if (helper) return;
   helper = Native.Helper({ log: (m) => log(m), onEvent: (ev) => {
     if (!ev || typeof ev !== 'object') return;
-    if (ev.ev === 'ready') { helperFps = ev.fps || 0; helperProtocol = ev.protocol || 0; helperSpaces = !!ev.spaces; log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); lastDropKey = ''; sendDropZones(); syncSpaces(); }
+    if (ev.ev === 'ready') { helperFps = ev.fps || 0; helperProtocol = ev.protocol || 0; helperSpaces = !!ev.spaces; helperLid = ev.lid === true && helperProtocol >= 4; if (!helperLid) setLidSupport(false); log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); lastDropKey = ''; sendDropZones(); syncSpaces(); syncLid(); }
     else if (ev.ev === 'fullscreen') { if (inFs !== !!ev.on) { inFs = !!ev.on; broadcastDock('dock:fullscreen', inFs); } }
     else if (ev.ev === 'apps') { clearTimeout(appsT); appsT = setTimeout(() => refreshApps('helper ' + ev.why), 120); }
     else if (ev.ev === 'guarded') log('helper guards the macOS Dock with', ev.n, 'commands');
     else if (ev.ev === 'spaces') { spacesNow = S.spaces ? Native.normSpaces(ev) : { ok: false, list: [] }; broadcastDock('spaces:update', spacesNow); }
     else if (ev.ev === 'spacego') { if (!ev.ok) { log('spaces: could not switch,', ev.why); broadcastDock('spaces:result', { ok: false, why: ev.why || 'failed' }); } }
     else if (ev.ev === 'filedrag') fileDragOver(ev.id == null ? null : ev.id);
+    else if (ev.ev === 'lid') { if (typeof ev.supported === 'boolean') setLidSupport(ev.supported); if (Number.isFinite(ev.angle)) onLidAngle(ev.angle); }
+    else if (ev.ev === 'lidclose') onLidClose(ev.why);
+    else if (ev.ev === 'lidwake') onLidWake(ev.why);
   } });
   if (!helper.start()) helper = null;
 }
@@ -237,7 +241,7 @@ ipcMain.handle('settings:import', async (_e, text) => {
     const before = S; S = Settings.importSettings(S, text); save(); applySettings(before); return { ok: true, settings: publicSettings() };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, fps: Math.round(screen.getPrimaryDisplay().displayFrequency || helperFps || 60), helper: !!helper, displays: screen.getAllDisplays().map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 1}`, primary: d.id === screen.getPrimaryDisplay().id, size: `${d.size.width} x ${d.size.height}`, hz: Math.round(d.displayFrequency || 60) })) }));
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, lid: lidSupported, fps: Math.round(screen.getPrimaryDisplay().displayFrequency || helperFps || 60), helper: !!helper, displays: screen.getAllDisplays().map((d, i) => ({ id: d.id, label: d.label || `Display ${i + 1}`, primary: d.id === screen.getPrimaryDisplay().id, size: `${d.size.width} x ${d.size.height}`, hz: Math.round(d.displayFrequency || 60) })) }));
 ipcMain.handle('apps:running', () => Apps.running());
 ipcMain.handle('apps:installed', () => Apps.installed());
 ipcMain.handle('apps:icon', (_e, p) => (okPath(p) ? Apps.icon(p, path.join(app.getPath('userData'), 'icons'), app) : null));
@@ -302,7 +306,42 @@ ipcMain.handle('macdock:confirm', async () => {
   patch({ macDockConfirmed: true, hideMacDock: true }); return true;
 });
 ipcMain.handle('dialog:folder', async () => { const r = await dialog.showOpenDialog(settingsWin || undefined, { properties: ['openDirectory'], defaultPath: os.homedir() }); return r.canceled ? null : r.filePaths[0] || null; });
+ipcMain.on('lid:idle', (e) => { if (!lidWin || e.sender !== lidWin.webContents) return; if (lidPreviewing || !LidMath.wantsOverlay(lidAngle)) dropLid(); });
+ipcMain.handle('lid:preview', () => lidPreview());
 ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls: stats.stalls, spawnsMain: stats.spawnsMain }));
+
+/* ------------------------------------------------------------------ the lid fold (1.2) */
+// The helper reads the MacBook's hinge angle (protocol 4) only while Settings, Lid animation is on. Under LidMath.SHOW
+// degrees a click-through overlay opens on the built-in display and folds shut with the lid (ui/lid.html); when the lid
+// opens again the fold parts, the page says it is idle, and the window is destroyed: nothing sits on screen at rest.
+let lidSupported = IS_MAC ? null : false, lidAngle = null, lidWin = null, lidPreviewing = false, lidGuardT = null;
+function setLidSupport(v) { v = !!v; if (lidSupported === v) return; lidSupported = v; log('lid: angle sensor', v ? 'found' : 'not available'); broadcast('lid:support', v); if (!v && !lidPreviewing) dropLid(); }
+function syncLid() { if (helper && helperLid) helper.send({ cmd: 'lid', on: !!S.lidAnimation }); if (!S.lidAnimation && !lidPreviewing) dropLid(); }
+function lidDisplay() { return screen.getAllDisplays().find(d => d.internal) || screen.getPrimaryDisplay(); }
+function ensureLid(query) {
+  if (lidWin && !lidWin.isDestroyed()) return lidWin;
+  const b = lidDisplay().bounds;
+  const win = lidWin = new BrowserWindow({ x: b.x, y: b.y, width: b.width, height: b.height, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, focusable: false,
+    skipTaskbar: true, fullscreenable: false, enableLargerThanScreen: true, show: false, backgroundColor: '#00000000', webPreferences: { preload: PRELOAD, contextIsolation: true, backgroundThrottling: false } });
+  try { win.setIgnoreMouseEvents(true); win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); win.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  win.loadFile(UI('lid.html'), { query: { ...query, ...(S.motion === 'off' ? { motion: 'off' } : {}) } });
+  win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
+  win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('lid', msg); });
+  win.on('closed', () => { if (lidWin === win) { lidWin = null; lidPreviewing = false; } });
+  return win;
+}
+function dropLid() { clearTimeout(lidGuardT); lidGuardT = null; const w = lidWin; lidWin = null; lidPreviewing = false; if (w && !w.isDestroyed()) w.destroy(); }
+const lidSend = (ch, m) => { if (lidWin && !lidWin.isDestroyed()) try { lidWin.webContents.send(ch, m); } catch {} };
+// a fold left open after the lid is back up goes on its own, even if the page never says it is idle
+function lidGuard(ms) { clearTimeout(lidGuardT); lidGuardT = setTimeout(() => { lidGuardT = null; if (!lidPreviewing && !LidMath.wantsOverlay(lidAngle)) dropLid(); }, ms); lidGuardT.unref?.(); }
+function onLidAngle(a) {
+  lidAngle = a; if (!S.lidAnimation || lidPreviewing || lidSupported === false) return;
+  if (LidMath.wantsOverlay(a)) { clearTimeout(lidGuardT); lidGuardT = null; if (!lidWin) ensureLid({ a: String(a) }); else lidSend('lid:angle', { angle: a }); }
+  else if (lidWin) { lidSend('lid:angle', { angle: a }); lidGuard(2500); }
+}
+function onLidClose(why) { if (!S.lidAnimation || lidSupported === false || lidPreviewing) return; log('lid: closed', why); ensureLid({ a: '0' }); lidSend('lid:close'); }
+function onLidWake(why) { if (!lidWin || lidPreviewing) return; log('lid: wake', why); lidSend('lid:angle', { reopen: true }); lidGuard(3000); }
+function lidPreview() { dropLid(); lidPreviewing = true; ensureLid({ preview: '1' }); clearTimeout(lidGuardT); lidGuardT = setTimeout(dropLid, LidMath.PREVIEW_MS + 4000); lidGuardT.unref?.(); return true; }
 
 /* ------------------------------------------------------------------ windows: Settings, intro, What's new, update card */
 let settingsWin = null, introWin = null, wnWin = null, updWin = null;
@@ -376,6 +415,7 @@ function applySettings(before) {
   if (JSON.stringify(before.shortcuts) !== JSON.stringify(S.shortcuts)) registerShortcuts();
   if (before.launchAtLogin !== S.launchAtLogin && IS_MAC && app.isPackaged) try { app.setLoginItemSettings({ openAtLogin: S.launchAtLogin }); } catch {}
   if (before.spaces !== S.spaces) syncSpaces();
+  if (before.lidAnimation !== S.lidAnimation) syncLid();
   if (before.edge !== S.edge || before.size !== S.size) { lastDropKey = ''; setTimeout(sendDropZones, 400); }
   if (before.hideMacDock !== S.hideMacDock || before.edge !== S.edge || before.macDockConfirmed !== S.macDockConfirmed) syncMacDock().catch(e => log('macdock', e));
   broadcast('settings:update', publicSettings());
@@ -433,6 +473,8 @@ async function selfTest() {
     fileDragOver(null); await new Promise(r => setTimeout(r, 150)); const c2 = Native.catchesPointer(dr.win);
     ok(IS_MAC ? c1 === true && c2 === false : c1 === null, `a file drag over the dock makes its window catch the pointer, and let it go after (${c1}, ${c2})`);
     if (IS_MAC) ok(await until(() => helperProtocol >= 3, 5000), `the helper speaks protocol 3 (${helperProtocol}; Spaces API ${helperSpaces ? 'found' : 'missing'})`);
+    ok(LidMath.progress(120) === 0 && LidMath.progress(LidMath.CLOSED) === 1 && typeof lidPreview === 'function', `1.2 lid fold parts load (sensor ${lidSupported === true ? 'found' : lidSupported === false ? 'not on this Mac' : 'not asked yet'})`);
+    if (IS_MAC) ok(await until(() => helperProtocol >= 4, 5000), `the helper speaks protocol 4 (${helperProtocol})`);
     ok(typeof loginItems === 'function' && typeof setLoginItem === 'function', 'login items are wired (not asked here: that would need the Automation prompt)');
     const helperOk = !IS_MAC || !!helper; ok(helperOk, 'native helper started' + (helper ? '' : ' (not on this OS)'));
   } catch (e) { ok(false, 'self test crashed: ' + e.message); }
@@ -442,4 +484,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch } };
+module.exports = { _test: { get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, lidPreview, dropLid } };

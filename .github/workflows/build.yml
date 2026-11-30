@@ -55,9 +55,18 @@ jobs:
           printf '{"cmd":"spaces"}\n{"cmd":"spacego","id":-5}\n{"cmd":"dropzones","rects":[{"id":7,"x":0,"y":800,"w":900,"h":120}]}\n{"cmd":"dropzones","rects":[]}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v11.json
           grep -q '"ev":"spaces"' helper-v11.json || { echo "::error::ypd-dock did not report Spaces"; exit 1; }
           grep -q '"ev":"spacego"' helper-v11.json || { echo "::error::ypd-dock did not answer a Space switch"; exit 1; }
-          grep -q '"protocol":3' helper-v11.json || { echo "::error::ypd-dock is not protocol 3"; exit 1; }
+          grep -q '"protocol":4' helper-v11.json || { echo "::error::ypd-dock is not protocol 4"; exit 1; }
           grep -q '"ev":"fullscreen"' helper-v11.json || { echo "::error::ypd-dock stopped answering after the drop zones"; exit 1; }
           grep '"ev":"spaces"' helper-v11.json | grep -q '"ok":true' && echo "Spaces are readable on this runner" || echo "Spaces not readable on this runner (the strip hides; that is the designed fallback)"
+      - name: The 1.2 helper parts run (the lid angle, safe on a Mac without the sensor)
+        run: |
+          set -e
+          # the runner has no hinge sensor: asking for the lid must answer supported false (or an angle on a real MacBook),
+          # turning it off must answer too, and the helper must keep answering after both
+          printf '{"cmd":"lid","on":true}\n{"cmd":"lid","on":false}\n{"cmd":"check"}\n' | native/bin/ypd-dock | tee helper-v12.json
+          grep -q '"ev":"lid"' helper-v12.json || { echo "::error::ypd-dock did not answer the lid command"; exit 1; }
+          grep -q '"ev":"fullscreen"' helper-v12.json || { echo "::error::ypd-dock stopped answering after the lid command"; exit 1; }
+          node -e "const o=JSON.parse(require('fs').readFileSync('helper-selftest.json','utf8').trim().split('\n').pop()); console.log('lid', JSON.stringify(o.lid)); if (!o.lid || typeof o.lid.supported!=='boolean') process.exit(1); if (o.checks.lidAngle!==true || o.checks.lidPace!==true) process.exit(2);"
       - name: The helper restores Apple's Dock when its parent dies
         run: |
           set -e

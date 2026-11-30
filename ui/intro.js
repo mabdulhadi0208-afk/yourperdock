@@ -15,7 +15,11 @@ const sp = (() => { const r = M.simulate(M.SPRINGS.pop, 0, 1, 120, 2000), end = 
 const timers = []; const at = (ms, fn) => timers.push(setTimeout(fn, reduce ? Math.min(ms, 50) : ms));
 const anim = (el, kf, o) => el.animate(kf, { fill: 'forwards', easing: sp, duration: 700, ...o });
 let ended = false;
-function end() { if (ended) return; ended = true; timers.forEach(clearTimeout); const f = $('#film'); const a = f.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.97)' }], { duration: 380, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); a.onfinish = () => api?.introDone(); setTimeout(() => api?.introDone(), 600); }
+// 1.2: the film ends the way YourperDock now says good night: the letterbox folds shut on an emerald hinge, then fades
+function end() { if (ended) return; ended = true; timers.forEach(clearTimeout); const f = $('#film'); const D = reduce ? 0 : 1;
+  bars.forEach(b => b.animate([{ transform: getComputedStyle(b).transform === 'none' ? 'scaleY(.13)' : getComputedStyle(b).transform }, { transform: 'scaleY(1)' }], { duration: 460 * D, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }));
+  $('#fold').animate([{ opacity: 0, transform: 'scaleX(0)' }, { opacity: 1, transform: 'scaleX(1)' }], { duration: 420 * D, delay: 260 * D, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+  const a = f.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.985)' }], { duration: 320, delay: 640 * D, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); a.onfinish = () => api?.introDone(); setTimeout(() => api?.introDone(), 1400); }
 $('#skip').onclick = end; addEventListener('keydown', e => { if (e.key === 'Escape') end(); else if (e.key === 'Enter' && !$('#next').classList.contains('hidden')) $('#next').click(); });
 
 /* the title, letter by letter */
@@ -47,14 +51,14 @@ addEventListener('mousemove', e => { if (!live || auto) return; const r = dk.get
 /* the cards */
 const CARDS = [['spark', 'Swells on springs', 'Icons grow under your pointer and their neighbours slide aside, with no stepping and nothing to wait for.'],
   ['stack', 'Stacks that take your files', 'Downloads and any folder, fanned or as a grid. Drop files on one to move them in, hold Option to copy, drag it to reorder.'],
-  ['edge', 'Anywhere you want it', 'Bottom, left or right, on one display or all. It hides calmly and rises when you reach for it.']];
+  ['lid', 'Says good night', 'Close your MacBook and the screen folds shut with the lid, degree by degree, then opens again with it.']];
 $('#cards').innerHTML = CARDS.map(([i, h, p]) => `<div class="card">${Y.ic(i)}<h4>${h}</h4><p>${p}</p></div>`).join('');
 
 /* the tutorial */
 const STEPS = [['Hover', 'Move over the dock', 'It is live: the icons swell under your pointer, the name rises over the one you are on.'],
   ['Arrange', 'Drag to arrange', 'Drag an icon or a stack along the dock and a gap opens where it lands. Drag it away to remove it, with Undo. Drop files on a stack to move them in.'],
   ['More', 'Hold, or right-click', 'Hold an icon for quick actions: Show in Finder, Keep in Dock, Quit. Scroll on a running app to cycle its windows.'],
-  ['Settings', 'Make it yours', 'Size, magnification, position, themes and shortcuts live in Settings, from the dock icon in your menu bar. Turn on Desktops there to see your Spaces on the dock.']];
+  ['Settings', 'Make it yours', 'Size, magnification, position, themes and shortcuts live in Settings, from the dock icon in your menu bar. Turn on Desktops there to see your Spaces on the dock, and press Preview under Lid to watch the fold.']];
 let step = -1;
 function showStep(i) {
   step = i; const t = $('#tut'); t.classList.remove('hidden');

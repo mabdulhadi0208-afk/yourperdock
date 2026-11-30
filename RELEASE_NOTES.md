@@ -1,3 +1,12 @@
+## YourperDock 1.2.0: the lid fold
+
+- Close your MacBook and the screen folds shut along a hinge line, following the real angle of the lid degree by degree, and says good night as it closes
+- Open the lid again and the fold parts and slides away; nothing stays on screen
+- It reads the hinge sensor on Apple silicon MacBooks that have one, only while the lid animation is on, and rests when the lid does
+- Settings, Look and motion, Lid: turn it on or off, and press Preview to watch the whole close and open on any Mac (Macs without the sensor say so)
+- With reduced motion it is a calm fade to ink
+- The intro and What's new now close the way the lid does, and the update card unfolds as it arrives and folds shut as YourperDock restarts
+
 ## YourperDock 1.1.0: desktops and stacks that take your files
 
 - Desktops on the dock: turn on Settings, Widgets, Show your desktops to see your Spaces with the one you are on marked, and click one to go there (uses your Mission Control shortcuts and Accessibility; hidden if macOS does not say which Spaces you have)

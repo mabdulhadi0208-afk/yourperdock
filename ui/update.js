@@ -1,4 +1,5 @@
-/* 1.1: the version in the rail flips to the new one (the old number lifts away, the new one rises in on a spring) and the
+/* 1.2: the card unfolds from a hinge line when it arrives and folds shut as YourperDock restarts, like the lid fold.
+   1.1: the version in the rail flips to the new one (the old number lifts away, the new one rises in on a spring) and the
    restart has its own three-beat track (Away, Swap, Back) that fills as each beat happens, so a restart always shows
    where it is. The "What is new" lines rise in one after another.
    The update card (from Surge 3.1.3's, made over): real download numbers, Reconnecting when GitHub stalls, a plain error
@@ -9,7 +10,12 @@ const $ = s => document.querySelector(s), api = window.ypd, Y = window.YPD, M = 
 const fmt = b => (b / 1048576).toFixed(1) + ' MB', secs = s => s >= 60 ? Math.round(s / 60) + ' min' : Math.max(1, s) + ' s';
 $('#x').innerHTML = Y.ic('x'); $('#ei').innerHTML = Y.ic('alert'); $('#chk').innerHTML = Y.ic('check'); $('#verified').innerHTML = Y.ic('shield') + 'Verified';
 document.querySelectorAll('.st i').forEach(d => d.innerHTML = Y.ic('check'));
-$('#card').animate([{ opacity: 0, transform: 'translateY(-14px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 640, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+// 1.2: the card unfolds from a hinge line as it arrives, like the lid fold opening, and folds shut on the last beat of a restart
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('#card').animate(RM ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-10px) scaleY(.08)' }, { opacity: 1, offset: .3 }, { opacity: 1, transform: 'none' }], { duration: RM ? 300 : 760, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+let folded = null;
+function foldShut() { if (RM || folded) return; folded = $('#card').animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.04)', opacity: 1, offset: .8 }, { transform: 'scaleY(.04)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }); }
+function unfold() { if (folded) { folded.cancel(); folded = null; } }
 let U = {}, restartT = [], goT = 0;
 function paint(u) {
   if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
@@ -37,7 +43,7 @@ function paint(u) {
   restartT.forEach(clearTimeout); restartT = [];
   const beat = (k) => { $('#rsf').style.setProperty('--r', k / 3); document.querySelectorAll('.rsl').forEach(x => x.classList.toggle('on', +x.dataset.k <= k)); };
   $('#rs').classList.toggle('show', st === 'installing'); if (st !== 'installing') beat(0);
-  if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say('Opening YourperDock again.', 2400, 3); }
+  if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say('Opening YourperDock again.', 2400, 3); restartT.push(setTimeout(() => { if (U.status === 'installing') foldShut(); }, 2900)); } else unfold();
   $('#dl').classList.toggle('show', st === 'downloading'); $('#pc').textContent = p;
   $('#m1').innerHTML = U.size ? `<b>${fmt(U.bytes || 0)}</b> of ${fmt(U.size)}` : `<b>${fmt(U.bytes || 0)}</b>`;
   $('#m2').innerHTML = recon ? 'waiting for GitHub' : U.speed > 1024 ? `<b>${fmt(U.speed)}/s</b>${U.eta ? ', about ' + secs(U.eta) + ' left' : ''}` : 'starting';

@@ -32,15 +32,24 @@ name exactly YourperDock.
 - `preload.js`: the only bridge (`window.ypd`).
 - `lib/`: `settings.js` (defaults, sanitize, export and import), `macdock.js`, `native.js` (helper and add-on),
   `apps.js` (running apps, icons, badges), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`.
-- `ui/`: `dock.html/.css/.js` (the dock), `magnify.js` (springs and magnification, shared with the tests),
+- `ui/`: `dock.html/.css/.js` (the dock), `magnify.js` (springs and magnification, shared with the tests), `lid.*` and `lidmath.js` (1.2, the lid fold),
   `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
 - `native/`: `ypd-dock.swift` (the helper: fullscreen, app events, keep windows clear, window actions, the Dock guard,
   and since 1.1 Spaces (`CGSCopyManagedDisplaySpaces`, looked up at run time) with switching through the Mission Control
-  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), protocol 3,
+  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), since 1.2 the lid angle (`lid` in and out), protocol 4,
   `--selftest` runs built-in checks), `dockwin.mm` (window add-on: `makeDock`, `catchesPointer`), `build.sh`.
 - 1.1: the dock window is click-through, and a drag from Finder sends it no mouse moves, so file drops only work because
   the helper says when a file drag is over a dock and `main.js` (`fileDragOver`) lets that window catch the pointer.
   Spaces: `syncSpaces`, `spaces:update`; stack drops: `lib/stacks.js` `dropInto`/`undoDrop`, `stack:drop`; per-app Open
   at Login: `loginItems`/`setLoginItem` (System Events login items).
+- 1.2, the lid fold: the helper (protocol 4) reads the hinge angle through IOKit HID (Apple 0x05AC/0x8104, usage page 0x20,
+  usage 0x8A, feature report 1, angle = bytes 1 and 2 little-endian; undocumented by Apple, so every read is checked and
+  anything odd means unsupported) only while `{"cmd":"lid","on":true}`: 4 Hz at rest, 15 Hz under 110 degrees, display
+  rate while it moves. Out: `lid` (angle or supported:false), `lidclose` (clamshell, screens or Mac asleep), `lidwake`.
+  `ui/lidmath.js` (pure, shared) maps angle to progress (0 at 100 degrees, 1 at 15, smoothstep); `main.js` (`onLidAngle`,
+  `ensureLid`, `dropLid`, `lidPreview`) opens the click-through overlay `ui/lid.html/.css/.js` on the built-in display only
+  under 98 degrees and destroys it when the fold is open again (`lid:idle`, plus a guard). Setting `lidAnimation`
+  (Settings, Look and motion, Lid, with Preview). `test/lid.js` covers it with the fake helper (`fake:lid`, `fake:lidclose`,
+  `fake:lidwake`, `fake:nolid`) and writes shots of the fold.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
-  `gestures.js` and `helper11.js` cover 1.1. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
+  `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.

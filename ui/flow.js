@@ -2,6 +2,7 @@
    No timers and no loops: everything here runs on a pointer event or once when called. */
 (() => {
   const ICONS = {
+    lid: '<path d="M3 18.5h18l-1.2 2.2H4.2z"/><path d="M5.5 18.5 9 5.2h10.5l-3.4 13.3"/>',
     dock: '<rect x="2" y="14.5" width="20" height="6.5" rx="3.2"/><path d="M6 17.8h.01M10 17.8h.01M14 17.8h.01M18 17.8h.01M7 3.5h10M5 8h14"/>',
     apps: '<rect x="3" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2.2"/><circle cx="17.25" cy="17.25" r="3.75"/>',
     stack: '<path d="M4 8.5 12 4l8 4.5-8 4.5z"/><path d="m4 12.5 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>',

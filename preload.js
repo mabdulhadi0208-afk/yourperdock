@@ -1,6 +1,6 @@
 // The one bridge between YourperDock's pages and the main process (window.ypd).
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
-const CH = ['settings:update', 'settings:section', 'apps:update', 'widgets:data', 'dock:fullscreen', 'dock:keyfocus', 'trash:changed', 'updater:state', 'spaces:update', 'spaces:result', 'dock:filedrag', 'stack:changed'];
+const CH = ['settings:update', 'settings:section', 'apps:update', 'widgets:data', 'dock:fullscreen', 'dock:keyfocus', 'trash:changed', 'updater:state', 'spaces:update', 'spaces:result', 'dock:filedrag', 'stack:changed', 'lid:angle', 'lid:close', 'lid:support'];
 const inv = (c, ...a) => ipcRenderer.invoke(c, ...a), snd = (c, ...a) => ipcRenderer.send(c, ...a);
 contextBridge.exposeInMainWorld('ypd', {
   on: (ch, cb) => { if (CH.includes(ch)) ipcRenderer.on(ch, (_e, p) => cb(p)); },
@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('ypd', {
   stackDrop: (dest, files, copy) => inv('stack:drop', dest, files, !!copy), stackUndo: () => inv('stack:undo'),
   loginItems: () => inv('login:items'), setLoginItem: (p, on) => inv('login:set', p, !!on),
   pathFor: (f) => { try { return webUtils.getPathForFile(f); } catch { return null; } },
+  lidIdle: () => snd('lid:idle'), lidPreview: () => inv('lid:preview'),
   platform: process.platform,
 });
