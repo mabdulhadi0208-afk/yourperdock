@@ -1,4 +1,6 @@
-/* 1.2: the card unfolds from a hinge line when it arrives and folds shut as YourperDock restarts, like the lid fold.
+/* 1.3: under the version, a small shelf swells in one wave as the card arrives (the dock's own magnification, played once),
+   and the card settles with a calm spring when the update is ready to install.
+   1.2: the card unfolds from a hinge line when it arrives and folds shut as YourperDock restarts, like the lid fold.
    1.1: the version in the rail flips to the new one (the old number lifts away, the new one rises in on a spring) and the
    restart has its own three-beat track (Away, Swap, Back) that fills as each beat happens, so a restart always shows
    where it is. The "What is new" lines rise in one after another.
@@ -13,12 +15,18 @@ document.querySelectorAll('.st i').forEach(d => d.innerHTML = Y.ic('check'));
 // 1.2: the card unfolds from a hinge line as it arrives, like the lid fold opening, and folds shut on the last beat of a restart
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 $('#card').animate(RM ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-10px) scaleY(.08)' }, { opacity: 1, offset: .3 }, { opacity: 1, transform: 'none' }], { duration: RM ? 300 : 760, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' });
+// 1.3: the mini shelf's wave, once, on the dock's magnification curve (transform and opacity only)
+if (!RM) { const tiles = [...document.querySelectorAll('#mini i')], ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out';
+  tiles.forEach((t, i) => { const k = 1 + 0.6 * Math.max(0, 1 - Math.abs(i - 2) / 2.2); t.animate([{ transform: 'none' }, { transform: `translateY(${(-(k - 1) * 6).toFixed(1)}px) scale(${k.toFixed(3)})`, offset: .45 }, { transform: 'none' }], { duration: 900, delay: 520 + i * 70, easing: 'cubic-bezier(.3,0,.2,1)' }); void ease; });
+  $('#mini b').animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.8)', offset: .4 }, { opacity: 1, transform: 'none' }], { duration: 1100, delay: 900, fill: 'forwards' }); }
+else $('#mini b').style.opacity = '1';
 let folded = null;
 function foldShut() { if (RM || folded) return; folded = $('#card').animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.04)', opacity: 1, offset: .8 }, { transform: 'scaleY(.04)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }); }
 function unfold() { if (folded) { folded.cancel(); folded = null; } }
 let U = {}, restartT = [], goT = 0;
 function paint(u) {
   if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
+  if (u && u.status === 'ready' && U.status && U.status !== 'ready' && !RM) $('#card').animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.012)', offset: .35 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.3,0,.2,1)' });
   U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
   const recon = st === 'downloading' && !!U.reconnecting, dlErr = st === 'error' && U.errorKind === 'download';
   c.className = 'card ' + st + (recon ? ' recon' : '');

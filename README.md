@@ -29,8 +29,14 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
   silicon MacBooks that have one), finishes cleanly when the Mac actually sleeps, and parts again when you open the lid.
   The overlay window only exists while the lid is closing. Settings, Look and motion, Lid turns it off, and Preview plays
   it on any Mac. Macs without the sensor show Not available on this Mac.
+- **Haptics and the shelf (1.3).** On a Force Touch trackpad the dock taps back: a light alignment tap as magnification
+  settles on each icon, a level change when you open an app, and a generic tap when a drag crosses into or out of the
+  dock or a stack, when a drop lands and when a reorder snaps (macOS plays them only while your finger is on the
+  trackpad; Settings, Look and motion, Haptic feedback). The shelf has one hairline, one soft shadow and a baseline;
+  icons lift as they swell and the name glides between them.
 - **Placement.** Bottom, left or right; the main display, one display or all of them; size and magnification sliders;
-  a calm auto-hide that rises with a gentle overshoot. Optionally hides the macOS Dock while it runs, and always puts it
+  auto-hide (on by default since 1.3) that slides away 0.2 s after you leave (Hide delay: none, 0.2, 0.5 or 1 s) and
+  is back the instant you touch the screen edge. Optionally hides the macOS Dock while it runs, and always puts it
   back exactly as it was: on quit, on a crash or kill (the native helper holds the way back), and on the next start.
 - **Widgets.** Clock (click for a calendar), battery (click for details), volume (scroll to change) and now playing (play,
   pause, skip). They rest whenever the dock is hidden.

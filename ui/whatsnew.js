@@ -1,4 +1,6 @@
-/* YourperDock's What's new film: it plays once after an update. The letterbox opens, the version number arrives at
+/* 1.3: under the version a small dock plays the release once: it swells in a wave with a ripple for each haptic tap,
+   slides away 0.2 s after the (unseen) pointer leaves, and rises again from the edge.
+   YourperDock's What's new film: it plays once after an update. The letterbox opens, the version number arrives at
    monument size, and this version's changes (WHATS_NEW in lib/whatsnew.js, only this version's) rise in one by one. */
 (() => {
   const api = window.ypd, M = window.Mag, Y = window.YPD, $ = s => document.querySelector(s);
@@ -22,6 +24,18 @@
     anim($('#hair'), [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 1100 * D, delay: 300 * D, easing: 'cubic-bezier(.6,0,.2,1)' });
     anim($('#ver'), [{ opacity: 0, transform: 'translateY(50px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 1000 * D, delay: 500 * D });
     document.querySelectorAll('#list li').forEach((li, i) => { anim(li, [{ opacity: 0, transform: 'translateX(30px)' }, { opacity: 1, transform: 'none' }], { duration: 760 * D, delay: (1000 + i * 140) * D }); if (D) setTimeout(() => Y.sound('hover'), 1000 + i * 140); });
+  })();
+  // 1.3: the small dock's beats (once; transform and opacity only)
+  (() => { const D = reduce ? 0 : 1, wdk = $('#wdk'), tiles = [...wdk.querySelectorAll('i')], film = $('#film');
+    if (!D) { wdk.style.opacity = '1'; return; }
+    const ripple = (el) => { const r = el.getBoundingClientRect(), f = film.getBoundingClientRect(), n = document.createElement('i'); n.className = 'ripple'; n.style.left = (r.left - f.left + r.width / 2) + 'px'; n.style.top = (r.top - f.top + r.height / 2) + 'px'; film.appendChild(n);
+      n.animate([{ opacity: .9, transform: 'scale(.4)' }, { opacity: 0, transform: 'scale(1.7)' }], { duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => n.remove(); };
+    const cap = (text, el, ms) => { const c = document.createElement('span'); c.className = 'cap13'; c.textContent = text; film.appendChild(c); const r = el.getBoundingClientRect(), f = film.getBoundingClientRect(), top = el.parentElement.getBoundingClientRect().bottom - 8 - el.offsetHeight;   // where it rests, even mid-slide
+      c.style.transform = `translate3d(${(r.left - f.left).toFixed(0)}px,${(top - f.top - 36).toFixed(0)}px,0)`; c.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: ms }).onfinish = () => c.remove(); };
+    setTimeout(() => anim(wdk, [{ opacity: 0, transform: 'translateY(30px)' }, { opacity: 1, transform: 'none' }], { duration: 800 }), 1200);
+    setTimeout(() => tiles.forEach((t, i) => { const k = 1.55; t.animate([{ transform: 'none' }, { transform: `translateY(-4px) scale(${k})`, offset: .5 }, { transform: 'none' }], { duration: 760, delay: i * 120, easing: 'cubic-bezier(.3,0,.2,1)' }); setTimeout(() => ripple(t), i * 120 + 300); }), 2300);
+    setTimeout(() => { cap('Leaves after 0.2 s', wdk, 1500); wdk.animate([{ transform: 'none' }, { transform: 'translateY(90px)' }], { duration: 520, delay: 200, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); }, 3600);
+    setTimeout(() => { cap('Back the instant you touch the edge', wdk, 1800); wdk.animate([{ transform: 'translateY(90px)' }, { transform: 'none' }], { duration: 560, easing: sp, fill: 'forwards' }); setTimeout(() => ripple(tiles[2]), 380); }, 5000);
   })();
   window.__wn = { end };
 })();

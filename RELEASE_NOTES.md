@@ -1,3 +1,15 @@
+## YourperDock 1.3.0: quick to hide, and you can feel it
+
+- Auto-hide is on now, for new and updated docks alike: the dock slides away 0.2 seconds after your pointer leaves it, and comes back the instant you touch the screen edge. Resting on the edge keeps it up, with no flicker
+- Settings, Dock, Hide delay: none, 0.2 s, 0.5 s or 1 s. Turn auto-hide off there if you prefer it always on screen
+- Haptic feedback on Force Touch trackpads: a light tap as magnification settles on each icon, a firmer one when you open an app, and one when a drag crosses into or out of the dock or a stack, when a drop lands and when a reorder snaps. Settings, Look and motion, Haptic feedback (macOS plays these only while your finger is on the trackpad)
+- A refined shelf: a crisp hairline, one soft shadow, a lip of light along the top and a baseline the icons stand on
+- Magnification retuned for 120 Hz ProMotion: icons lift a touch as they swell, neighbours part smoothly, no wobble, and the name glides from icon to icon as one label
+- Launching an app is a calm bounce (two at most), its emerald dot breathes once, and icons give a little under your click
+- Stacks open with depth: the grid springs out of its own icon, and the screen behind dims slightly
+- The dock comes back from the edge even when macOS does not pass the pointer to it, because the helper now watches the edge while the dock is hidden
+- The intro and What's new show the new shelf, the quick hide and the haptics, and the update card has a small shelf of its own
+
 ## YourperDock 1.2.2: stays open on macOS 27
 
 - Fixes a crash about a second after launch on macOS 27, set off by the file icons in your stacks (the Downloads stack is there by default)

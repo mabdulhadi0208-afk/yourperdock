@@ -58,6 +58,7 @@ function fillSlot(it) {
   else if (it.kind === 'trash') { const k = trashN > 0 ? 'f' : 'e'; if (lift.dataset.k !== k) { lift.dataset.k = k; lift.innerHTML = TRASH_SVG(trashN > 0); } }
   else if (it.kind === 'w') paintWidget(it);
   else if (it.kind === 'sp') paintSpaces(it);
+  if (it.run && !el.classList.contains('run') && built && S.motion !== 'off') { el.classList.add('breathe'); setTimeout(() => el.classList.remove('breathe'), 1300); }
   el.classList.toggle('run', !!it.run); el.classList.toggle('front', !!it.front); el.classList.toggle('recent', !!it.recent);
   let b = $('.badge', el); if (it.badge) { if (!b) { b = document.createElement('i'); b.className = 'badge'; $('.ic', el).appendChild(b); } if (b.textContent !== it.badge) b.textContent = it.badge; } else if (b) b.remove();
 }
@@ -113,7 +114,7 @@ function report() { const r = $('#shelf').getBoundingClientRect(); api?.rect({ l
 
 /* ---------------------------------------------------------------- the frame loop */
 let raf = 0, lastTs = 0, ptr = null, ptrCross = null, kIdx = -1;
-const hideSp = { v: 0, vel: 0 }, recSp = { v: 0, vel: 0 }, tipSp = { v: 0, vel: 0 };
+const hideSp = { v: 0, vel: 0 }, recSp = { v: 0, vel: 0 }, tipSp = { v: 0, vel: 0 }, tipX = { v: 0, vel: 0, t: 0, on: false };
 let hideT = 0, recT = 0, tipT = 0, tipItem = null, hidSaid = false;
 window.__ypdWork = []; let workOn = false;   // per-frame work time, recorded by the tests
 function kick() { if (!raf) { raf = requestAnimationFrame(frame); lastTs = 0; } }
@@ -124,7 +125,7 @@ function frame(ts) {
   const motionOff = S.motion === 'off';
   const cfgMag = motionOff ? null : (S.motion === 'calm' ? M.SPRINGS.calm : M.SPRINGS.mag);
   // the dock itself: auto-hide slide and the recede behind an open stack
-  const hMoved = stepSp(hideSp, hideT, dt, M.SPRINGS.reveal, motionOff), rMoved = stepSp(recSp, recT, dt, M.SPRINGS.calm, motionOff);
+  const hMoved = stepSp(hideSp, hideT, dt, hideT ? M.SPRINGS.leave : M.SPRINGS.rise, motionOff), rMoved = stepSp(recSp, recT, dt, M.SPRINGS.calm, motionOff);
   if (hMoved || rMoved) { writeDock(); moving = true; }
   if (hideT === 1 && hideSp.v === 1 && !hideSp.vel && !hidSaid) { hidSaid = true; onHidden(); }
   if (G) {
@@ -152,7 +153,7 @@ function frame(ts) {
     if (G.shelfCss !== sh) { G.shelfCss = sh; $('#shelf').style.transform = sh; }
   }
   // the label rises on a spring over the item it names
-  if (stepSp(tipSp, tipT, dt, M.SPRINGS.jelly, motionOff) || tipT) { moving = moving || tipSp.vel !== 0 || tipSp.v !== tipT; placeTip(); }
+  if (stepSp(tipSp, tipT, dt, M.SPRINGS.jelly, motionOff) || tipT) { moving = moving || tipSp.vel !== 0 || tipSp.v !== tipT; placeTip(dt, motionOff); if (tipX.vel || tipX.v !== tipX.t) moving = true; }
   if (workOn) window.__ypdWork.push(performance.now() - t0);
   const fm = fanMoving();
   if (moving || fm) raf = requestAnimationFrame(frame); else lastTs = 0;
@@ -170,18 +171,21 @@ function writeDock() {
 function setTip(it) {
   const t = $('#tip');
   if (!it || it.kind === 'sep' || it.kind === 'w' || it.kind === 'sp' || drag || openPop || ctxOpen) { if (tipItem) { tipItem = null; tipT = 0; kick(); } return; }
-  if (tipItem !== it) { tipItem = it; const sub = it.kind === 'app' && it.run ? (it.front ? 'in front' : 'running') : it.recent ? 'recent' : it.kind === 'trash' && trashN > 0 ? `${trashN} item${trashN === 1 ? '' : 's'}` : '';
+  if (tipItem !== it) { if (it.mag && !dropIt) haptic('alignment'); tipItem = it; const sub = it.kind === 'app' && it.run ? (it.front ? 'in front' : 'running') : it.recent ? 'recent' : it.kind === 'trash' && trashN > 0 ? `${trashN} item${trashN === 1 ? '' : 's'}` : '';
     t.innerHTML = Y.esc(it.name) + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; if (tipT === 0) tipSp.v = Math.min(tipSp.v, .0); }
   tipT = 1; kick();
 }
 let tipW = 60, tipH = 24;
-function placeTip() {
+// 1.3: the label is ONE layer that glides from icon to icon on a spring along the dock (never re-created, never jumps)
+function placeTip(dt, off) {
   const t = $('#tip'), it = tipItem || t._last; if (!it || !G) { t.style.opacity = '0'; return; }
   t._last = it; const s = it.s || 1, size = S.size || 48, e = EDGE(), rise = (1 - tipSp.v) * 10;
+  const along = it.cx + (it.off || 0);
+  tipX.t = along; if (!tipX.on || tipSp.v < .05 || off) { tipX.v = along; tipX.vel = 0; tipX.on = true; } else M.step(tipX, along, dt || 0, M.SPRINGS.glide);
   let x, y;
-  if (e === 'bottom') { x = it.cx + (it.off || 0) - tipW / 2; y = it.base + size - size * s - tipH - 12 + rise; }
-  else if (e === 'left') { x = it.base + size * s + 14 - rise; y = it.cx + (it.off || 0) - tipH / 2; }
-  else { x = it.base + size - size * s - tipW - 14 + rise; y = it.cx + (it.off || 0) - tipH / 2; }
+  if (e === 'bottom') { x = tipX.v - tipW / 2; y = it.base + size - size * s - tipH - 12 - (s - 1) * 4 + rise; }
+  else if (e === 'left') { x = it.base + size * s + 14 - rise; y = tipX.v - tipH / 2; }
+  else { x = it.base + size - size * s - tipW - 14 + rise; y = tipX.v - tipH / 2; }
   x = Math.max(6, Math.min(innerWidth - tipW - 6, x));
   t.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`; t.style.opacity = Math.max(0, Math.min(1, tipSp.v)).toFixed(3);
 }
@@ -201,7 +205,8 @@ function inZone(e) {
 const cl = (e, sel) => !!(e.target && e.target.closest && e.target.closest(sel));
 function itemAt(e) { const el = e.target && e.target.closest && e.target.closest('.slot'); return el ? ITEMS.find(i => i.el === el) : null; }
 addEventListener('mousemove', e => {
-  if (hidden) { if (atEdge(e)) reveal(); return; }
+  // hidden: the edge brings it back at once; so does coming back to it while it is still on its way out
+  if (hidden) { if (atEdge(e) || (hideSp.v < .5 && G && inZone(e))) reveal(); return; }
   if (!G) measure();
   if (drag) { dragMove(e); return; }
   const z = inZone(e), nptr = z ? (G.v ? e.clientY : e.clientX) : null;
@@ -210,7 +215,7 @@ addEventListener('mousemove', e => {
   const over = cl(e, '#dock') || cl(e, '#ctx.on,.pop.on,#toast.on') || ctxOpen || !!openPop;
   setOver(over || z);
   setTip(z ? itemAt(e) : null);
-  autoHideCheck(over || z);
+  autoHideCheck(over || z || atEdge(e));   // resting on the edge holds it: no flicker
   if (holdT && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { clearTimeout(holdT); holdT = 0; }
   if (down && !drag && down.it && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) startDrag(e);
 }, { passive: true });
@@ -218,19 +223,35 @@ addEventListener('mouseleave', () => { if (drag) return; ptr = null; setTip(null
 addEventListener('resize', () => { G = null; lastKey = ''; build(true); });
 
 /* ---------------------------------------------------------------- auto-hide: a calm slide away, a rise with a gentle overshoot */
-let hidden = false, fsNow = false, leaveT = 0;
+let hidden = false, fsNow = false, leaveT = 0, leaveAt = 0;
+// the clock auto-hide runs on (test/hide13.js swaps in a fake one to step time exactly)
+let CLK = { now: () => performance.now(), set: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id) };
+const hideDelay = () => { const d = Number(S.hideDelay); return [0, 200, 500, 1000].includes(d) ? d : 200; };
 const autoOn = () => !!(S.autohide || fsNow);
 function atEdge(e) { const ed = EDGE(); return ed === 'bottom' ? e.clientY >= innerHeight - 4 : ed === 'left' ? e.clientX <= 3 : e.clientX >= innerWidth - 4; }
 function autoHideCheck(onDock) {
   if (!autoOn()) return;
-  clearTimeout(leaveT);
-  if (!onDock && !ctxOpen && !openPop && !drag) leaveT = setTimeout(() => hide(), 420);
+  if (onDock || ctxOpen || openPop || drag) { if (leaveT) { CLK.clear(leaveT); leaveT = 0; } leaveAt = 0; return; }
+  if (leaveT) return;                       // already counting from the moment the pointer left; moving further does not restart it
+  leaveAt = CLK.now(); const d = hideDelay();
+  if (!d) { hide(); return; }
+  leaveT = CLK.set(() => { leaveT = 0; hide(); }, d);
 }
-function hide() { if (hidden || !autoOn()) return; hidden = true; hideT = 1; ptr = null; setTip(null); closeAll(); setOver(false); kick(); }
+function hide() { if (leaveT) { CLK.clear(leaveT); leaveT = 0; } if (hidden || !autoOn()) return; hidden = true; hideT = 1; hiddenAt = CLK.now(); ptr = null; setTip(null); closeAll(); setOver(false); kick(); }
 function onHidden() { api?.shown(false); clockStop(); }
-function reveal() { if (!hidden) return; hidden = false; hidSaid = false; hideT = 0; hideSp.vel = -2; api?.shown(true); clockStart(); kick(); }
-function applyAuto() { if (!autoOn() && hidden) reveal(); else if (autoOn() && !overNow) { clearTimeout(leaveT); leaveT = setTimeout(hide, 900); } }
+let hiddenAt = 0;
+function reveal() { if (leaveT) { CLK.clear(leaveT); leaveT = 0; } if (!hidden) return; hidden = false; hidSaid = false; hideT = 0; api?.shown(true); clockStart(); kick(); }
+function applyAuto() { if (!autoOn()) { if (leaveT) { CLK.clear(leaveT); leaveT = 0; } if (hidden) reveal(); } else if (!overNow && !hidden && !leaveT) { leaveT = CLK.set(() => { leaveT = 0; if (!overNow) hide(); }, Math.max(900, hideDelay())); } }
 
+/* ---------------------------------------------------------------- 1.3: haptics, through the helper (Force Touch trackpads) */
+// alignment when magnification snaps onto a new icon (at most one per 60 ms), level on a click or launch, generic when a
+// drag crosses into or out of the dock or a stack, when a drop lands and when a reorder snaps. Settings, Haptic feedback.
+let hapAt = 0;
+function haptic(kind) {
+  if (S.haptics === false) return;
+  if (kind === 'alignment') { const n = CLK.now(); if (n - hapAt < 60) return; hapAt = n; }
+  api?.haptic?.(kind);
+}
 /* ---------------------------------------------------------------- clicks, scrolls, holds */
 let down = null, holdT = 0, suppress = false;
 document.addEventListener('mousedown', e => {
@@ -238,9 +259,12 @@ document.addEventListener('mousedown', e => {
   if (openPop && !cl(e, '.pop') && !cl(e, '.slot.stack,.slot.w') && !cl(e, '#fan')) closePop();
   if (e.button !== 0) return;
   const it = itemAt(e); down = { x: e.clientX, y: e.clientY, it, t: performance.now() };
+  if (it && it.kind !== 'w' && it.kind !== 'sep' && it.kind !== 'sp' && S.motion !== 'off') { pressed = it.el; pressed.classList.add('press'); }
   if (it && it.kind !== 'w' && it.kind !== 'sep' && it.kind !== 'sp') holdT = setTimeout(() => { holdT = 0; if (down && !drag) { suppress = true; openCtx(it, true); } }, 480);
 });
-document.addEventListener('mouseup', e => { clearTimeout(holdT); holdT = 0; if (drag) endDrag(e); down = null; if (suppress) setTimeout(() => (suppress = false), 60); });
+let pressed = null;
+function unpress() { if (pressed) { pressed.classList.remove('press'); pressed = null; } }
+document.addEventListener('mouseup', e => { unpress(); clearTimeout(holdT); holdT = 0; if (drag) endDrag(e); down = null; if (suppress) setTimeout(() => (suppress = false), 60); });
 document.addEventListener('click', e => {
   if (suppress) return; const it = itemAt(e); if (!it) return;
   if (it.kind === 'app') activate(it);
@@ -260,7 +284,7 @@ document.addEventListener('wheel', e => {
   if (it.kind === 'app' && it.run && it.pid) api?.appCycle(it.pid, d > 0 ? 1 : -1);
 }, { passive: true });
 function activate(it) {
-  Y.sound('click');
+  Y.sound('click'); haptic('level');
   if (it.run) { api?.appToggle({ pid: it.pid, path: it.path }); return; }
   api?.appOpen(it.path); launchFx(it);
 }
@@ -270,7 +294,8 @@ function launchFx(it) {
     g.style.cssText = `width:${r.width}px;height:${r.height}px;background-image:url("${img.src}");--g0:translate3d(${r.left}px,${r.top}px,0)`; g.dataset.size = size;
     document.body.appendChild(g); setTimeout(() => g.remove(), 700);
   }
-  const k = (S.size || 48) * 0.36; it.hop = { sp: { v: 0, vel: -k * 9 }, left: 3, kick: k * 9 }; kick();
+  // 1.3: a soft bounce, two at most, the second smaller; calm, never a loop
+  const k = (S.size || 48) * 0.3; it.hop = { sp: { v: 0, vel: -k * 9 }, left: 1, kick: k * 5.5 }; it.el.classList.add('waking'); setTimeout(() => it.el.classList.remove('waking'), 1400); kick();
 }
 
 /* ---------------------------------------------------------------- right-click and press-and-hold menus */
@@ -388,11 +413,13 @@ function dragMove(e) {
   drag.x = drag.base + (a - drag.x0); drag.a = a;
   const ed = EDGE(), size = S.size || 48, edgeC = ed === 'bottom' ? innerHeight - c : ed === 'left' ? c : innerWidth - c;
   const off = edgeC > (it.thick || size) + size * 1.6 + 30;
-  if (off !== drag.off) { drag.off = off; it.el.classList.toggle('off', off); if (off) Y.sound('hover'); }
+  if (off !== drag.off) { drag.off = off; it.el.classList.toggle('off', off); if (off) Y.sound('hover'); haptic('generic'); }
   // where it would land among its own kind: an app among the kept apps, a stack among the stacks (1.1)
   const apps = groupOf(it), cur = a;
   let to = drag.from; if (!off) { to = G.items.indexOf(apps[0]); for (const x of apps) if (x !== it && cur > x.cx) to = G.items.indexOf(x) + (G.items.indexOf(x) < drag.from ? 1 : 0); if (to > drag.from) to = Math.max(to, drag.from); }
-  drag.to = off ? -1 : Math.min(to, G.items.indexOf(apps[apps.length - 1]));
+  const nto = off ? -1 : Math.min(to, G.items.indexOf(apps[apps.length - 1]));
+  if (nto !== drag.to && !off && drag.to >= 0) haptic('generic');      // the reorder snaps to a new place
+  drag.to = nto;
   const w = it.w + parseFloat(getComputedStyle($('#row')).gap || 6);
   for (let i = 0; i < G.items.length; i++) { const x = G.items[i]; if (x === it) continue;
     let g = 0;
@@ -420,7 +447,7 @@ async function endDrag(e) {
     const stacks = order.map(x => (S.stacks || [])[x.i]).filter(Boolean), visual = it.cx + d.x;
     S.stacks = stacks; await api?.setSettings({ stacks }); lastKey = ''; build(true);
     requestAnimationFrame(() => requestAnimationFrame(() => { const n = ITEMS.find(x => x.key === it.key); if (n && G) { n.g.v = visual - n.cx; n.g.vel = 0; n.g.t = 0; kick(); } }));
-    Y.sound('drop'); return;
+    Y.sound('drop'); haptic('generic'); return;
   }
   // the new order of the kept apps: a running app dropped among them becomes kept
   const order = G.items.filter(x => x.kind === 'app' && !x.recent && x !== it);
@@ -429,7 +456,7 @@ async function endDrag(e) {
   // FLIP: the slot moves in the DOM, its drag offset becomes a spring back to zero from where it is now
   const visual = it.cx + d.x; S.pinned = pins; await api?.setSettings({ pinned: pins }); lastKey = ''; build(true);
   requestAnimationFrame(() => requestAnimationFrame(() => { const n = ITEMS.find(x => x.key === it.key); if (n && G) { n.g.v = visual - n.cx; n.g.vel = 0; n.g.t = 0; kick(); } }));
-  Y.sound('drop');
+  Y.sound('drop'); haptic('generic');
 }
 // files and apps dragged in from Finder
 let dropGap = -1, dropIt = null, dropCopy = false;
@@ -437,6 +464,7 @@ let dropGap = -1, dropIt = null, dropCopy = false;
 // "Move to Downloads" (or "Copy to", with Option), "Open with Safari", "Move to Trash". The dock magnifies under the drag.
 function setDropOn(it, copy) {
   if (it === dropIt && copy === dropCopy) return;
+  if (it !== dropIt && (!!it !== !!dropIt || (it && it.kind === 'stack') || (dropIt && dropIt.kind === 'stack'))) haptic('generic');
   if (dropIt && dropIt !== it) dropIt.el.classList.remove('dropon', 'copy');
   dropIt = it; dropCopy = !!copy;
   const t = $('#tip');
@@ -446,8 +474,10 @@ function setDropOn(it, copy) {
   const sub = it.kind === 'stack' ? (dropCopy ? 'Option held' : 'hold Option to copy') : '';
   tipItem = it; t.innerHTML = Y.esc(text) + (sub ? `<small>${sub}</small>` : ''); tipW = t.offsetWidth; tipH = t.offsetHeight; tipT = 1; kick();
 }
-function dropEnd() { setDropOn(null); openGap(-1); if (ptr != null) { ptr = null; kick(); } }
+function dropEnd() { dragIn = false; setDropOn(null); openGap(-1); if (ptr != null) { ptr = null; kick(); } }
+let dragIn = false;
 addEventListener('dragover', e => { if (![...(e.dataTransfer?.types || [])].includes('Files')) return; e.preventDefault(); if (hidden) reveal(); if (!G) measure(); if (!G) return;
+  if (!dragIn) { dragIn = true; haptic('generic'); }   // a file drag crosses into the dock
   const z = inZone(e), np = z ? (G.v ? e.clientY : e.clientX) : null; if (np !== ptr) { ptr = np; kick(); }
   const it = itemAt(e);
   if (it && (it.kind === 'app' || it.kind === 'trash' || it.kind === 'stack')) { setDropOn(it, e.altKey); try { e.dataTransfer.dropEffect = it.kind === 'stack' ? (e.altKey ? 'copy' : 'move') : it.kind === 'trash' ? 'move' : 'copy'; } catch {} openGap(-1); return; }
@@ -461,13 +491,14 @@ function openGap(gi) {
   const apps = G.items.filter(x => x.kind === 'app' && x.pinned), w = (S.size || 48) + 6, at = gi >= 0 ? G.items.indexOf(apps[gi] || apps[apps.length - 1]) + (apps[gi] ? 0 : 1) : -1;
   G.items.forEach((x, i) => { x.g.t = at < 0 ? 0 : (i < at ? -w / 2 : w / 2); }); kick();
 }
-addEventListener('dragleave', e => { if (e.relatedTarget) return; dropEnd(); });
+addEventListener('dragleave', e => { if (e.relatedTarget) return; if (dragIn) haptic('generic'); dropEnd(); });
 addEventListener('drop', async e => {
   e.preventDefault(); const files = [...(e.dataTransfer?.files || [])].map(f => api?.pathFor(f)).filter(Boolean); const it = itemAt(e), gi = dropGap, copy = e.altKey; dropEnd();
   if (!files.length) return;
+  haptic(it && it.kind === 'app' ? 'level' : 'generic');   // the drop lands (opening with an app is a launch)
   if (it && it.kind === 'stack') { stackDropped(it, await api?.stackDrop(it.path, files, copy)); return; }
   if (it && it.kind === 'trash') { await api?.trashFiles(files); Y.sound('poof'); refreshTrash(); return; }
-  if (it && it.kind === 'app') { api?.openWith(it.path, files); launchFx(it); return; }
+  if (it && it.kind === 'app') { api?.openWith(it.path, files); Y.sound('click'); launchFx(it); return; }
   let idx = gi < 0 ? (S.pinned || []).length : gi;
   for (const f of files) if (/\.app$/i.test(f)) { S.pinned = await api?.pin(f, idx++) || S.pinned; }
   Y.sound('drop'); build(true);
@@ -533,8 +564,10 @@ async function openStack(it) {
   const view = (S.stacks[it.i] || {}).view || 'fan';
   closePop(true);
   if (view === 'grid' || d.items.length === 0) openGrid(it, d); else openFan(it, d);
-  recT = 1; kick(); setOver(true); Y.sound('open');
+  recT = 1; kick(); setOver(true); Y.sound('open'); veil(true);
 }
+// 1.3: the page behind an open stack dims a little, from the dock up (one layer, opacity only)
+function veil(on) { const v = $('#veil'); if (v) v.classList.toggle('on', !!on); }
 let fanEls = [], fanStart = 0;
 const FAN_N = 8;
 function openFan(it, d) {
@@ -580,16 +613,18 @@ function openGrid(it, d) {
   g.querySelectorAll('.gi').forEach(n => { const x = d.items[+n.dataset.i]; n.onclick = () => { api?.openFile(x.path); closePop(); }; fileTile(n.firstChild, x.path); fileIcon(x.path).then(u => { if (u) n.firstChild.style.backgroundImage = `url("${u}")`; }); });
   g.className = 'pop on'; placeNear(g, it, 18);
   const ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim();
-  const origin = EDGE() === 'bottom' ? '50% 100%' : EDGE() === 'left' ? '0 50%' : '100% 50%'; g.style.transformOrigin = origin;
-  g.animate([{ opacity: 0, transform: 'scale(.86)' }, { opacity: 1, transform: 'none' }], { duration: 560, easing: ease || 'ease-out' });
+  // 1.3: the grid springs out of the stack's own icon, with depth (it starts small, low and close to the icon)
+  const gr = g.getBoundingClientRect(), ax = it.cx + (it.off || 0);
+  const origin = EDGE() === 'bottom' ? `${Math.max(0, Math.min(gr.width, ax - gr.left)).toFixed(0)}px 100%` : EDGE() === 'left' ? `0 ${Math.max(0, Math.min(gr.height, ax - gr.top)).toFixed(0)}px` : `100% ${Math.max(0, Math.min(gr.height, ax - gr.top)).toFixed(0)}px`; g.style.transformOrigin = origin;
+  g.animate([{ opacity: 0, transform: 'translate3d(0,14px,0) scale(.72)' }, { opacity: 1, transform: 'none' }], { duration: 600, easing: ease || 'ease-out' });
   g.querySelectorAll('.gi').forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(10px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 60 + Math.min(i, 16) * 18, easing: ease || 'ease-out', fill: 'forwards' }));
 }
 function closePop(instant) {
   if (!openPop) return; const p = openPop;
-  if (p.kind === 'fan' && !instant && S.motion !== 'off') { p.closing = true; for (const f of fanEls) f.sp.vel = 0; recT = 0; kick(); return; }
+  if (p.kind === 'fan' && !instant && S.motion !== 'off') { p.closing = true; for (const f of fanEls) f.sp.vel = 0; recT = 0; veil(false); kick(); return; }
   finishClose();
 }
-function finishClose() { const p = openPop; openPop = null; recT = 0; kick();
+function finishClose() { const p = openPop; openPop = null; recT = 0; kick(); veil(false);
   for (const id of ['#fan', '#grid', '#cal', '#bat']) { const n = $(id); n.className = 'pop'; if (id !== '#fan') n.innerHTML = ''; } $('#fan').innerHTML = ''; fanEls = [];
   if (p) Y.sound('close'); }
 function closeAll() { closeCtx(); closePop(true); }
@@ -650,9 +685,10 @@ async function refreshTrash() { const n = await api?.trashCount(); trashN = n > 
   api?.on('spaces:result', r => { if (r && !r.ok) { spaceHelp(r.why); api?.spacesNow?.().then(d => { SP = d && d.ok ? d : { ok: false, list: [] }; build(); }); } });
   api?.on('stack:changed', p => { stackCache.delete(p); for (const it of ITEMS) if (it.kind === 'stack' && it.path === p) paintStack(it); if (openPop && openPop.it?.path === p && openPop.kind === 'grid') closePop(); });
   api?.on('dock:filedrag', on => { if (!on) dropEnd(); });
+  api?.on('dock:edge', () => { if (hidden) reveal(); });   // 1.3: the helper saw the pointer touch this dock's edge
   api?.spacesNow?.().then(d => { if (d && d.ok) { SP = d; build(); } });
   refreshTrash(); api?.widgetsNow?.();
   api?.shown(true);
 })();
-window.__ypd = { get items() { return ITEMS; }, get G() { return G; }, measure, kick, work: (on) => { workOn = on; if (on) window.__ypdWork = []; return window.__ypdWork; }, hide, reveal, get hidden() { return hidden; }, openStack: (i) => openStack(ITEMS.filter(x => x.kind === 'stack')[i || 0]), closePop, toast, get raf() { return raf; }, setKFocus, get SP() { return SP; }, get dropIt() { return dropIt; }, get state() { return { ctxOpen, pop: openPop && openPop.kind, drag: !!drag, hidden, raf: !!raf }; } };
+window.__ypd = { get items() { return ITEMS; }, get G() { return G; }, measure, kick, work: (on) => { workOn = on; if (on) window.__ypdWork = []; return window.__ypdWork; }, hide, reveal, get hidden() { return hidden; }, openStack: (i) => openStack(ITEMS.filter(x => x.kind === 'stack')[i || 0]), closePop, toast, get raf() { return raf; }, setKFocus, get SP() { return SP; }, get dropIt() { return dropIt; }, useClock: (c) => { CLK = c; }, get leaveAt() { return leaveAt; }, get hiddenAt() { return hiddenAt; }, get leaving() { return !!leaveT; }, get hideSp() { return hideSp; }, get tipX() { return tipX; }, get state() { return { ctxOpen, pop: openPop && openPop.kind, drag: !!drag, hidden, raf: !!raf }; } };
 })();

@@ -53,16 +53,17 @@ async function shots(theme) {
   // the intro: the title, the assembled dock mid-sweep, the cards, the tutorial
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('intro.html'));
   await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(3550); await save(w, 'intro-drop', theme);
-  await wait(1850); await save(w, 'intro-cards', theme); await wait(3700); await save(w, 'intro-tutorial', theme); w.destroy();
-  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); w.destroy();
+  await wait(2350); await save(w, 'intro-hide13', theme); await wait(2100); await save(w, 'intro-cards', theme); await wait(3700); await save(w, 'intro-tutorial', theme); w.destroy();
+  process.env.FAKE_WN = JSON.stringify(require('../lib/whatsnew.js').WHATS_NEW.items); process.env.FAKE_WN_V = require('../package.json').version;
+  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(2500); await save(w, 'whatsnew-hide13', theme); w.destroy();
   // the update card
-  for (const [name, st] of [['update-available', { status: 'available', current: '1.0.0', latest: 'v1.1.0', size: 104857600, whatsNew: ['Desktops on the dock, with the one you are on marked', 'Drop files on a stack to move or copy them in', 'Open at Login for any app, under Options'] }],
-    ['update-downloading', { status: 'downloading', current: '1.0.0', latest: 'v1.1.0', size: 104857600, bytes: 64487424, speed: 9.2 * 1048576, eta: 4, attempt: 1 }],
-    ['update-ready', { status: 'ready', current: '1.0.0', latest: 'v1.1.0', whatsNew: ['Desktops on the dock, with the one you are on marked', 'Drop files on a stack to move or copy them in', 'Open at Login for any app, under Options'] }]]) {
+  for (const [name, st] of [['update-available', { status: 'available', current: '1.2.2', latest: 'v1.3.0', size: 104857600, whatsNew: ['Auto-hide is on and quick: away 0.2 s after you leave', 'Haptic feedback on Force Touch trackpads', 'A refined shelf, tuned for 120 Hz'] }],
+    ['update-downloading', { status: 'downloading', current: '1.2.2', latest: 'v1.3.0', size: 104857600, bytes: 64487424, speed: 9.2 * 1048576, eta: 4, attempt: 1 }],
+    ['update-ready', { status: 'ready', current: '1.2.2', latest: 'v1.3.0', whatsNew: ['Auto-hide is on and quick: away 0.2 s after you leave', 'Haptic feedback on Force Touch trackpads', 'A refined shelf, tuned for 120 Hz'] }]]) {
     process.env.FAKE_UPDATER = JSON.stringify(st); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(1200); await save(w, name, theme); w.destroy();
   }
   // the restart track, mid-swap
-  process.env.FAKE_UPDATER = JSON.stringify({ status: 'installing', current: '1.0.0', latest: 'v1.1.0' }); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(2300); await save(w, 'update-restarting', theme); w.destroy();
+  process.env.FAKE_UPDATER = JSON.stringify({ status: 'installing', current: '1.2.2', latest: 'v1.3.0' }); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(2300); await save(w, 'update-restarting', theme); w.destroy();
   process.env.FAKE_UPDATER = '';
 }
 app.whenReady().then(async () => { for (const t of ['light', 'dark']) await shots(t); console.log(`${n} shots in ${OUT}`); app.exit(0); });

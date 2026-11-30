@@ -37,7 +37,8 @@ function pages() {
       ${row('Magnification', 'Icons swell under the pointer and their neighbours slide aside.', tg('magnify'))}
       ${row('Magnification amount', '', range('magnification', 1.2, 2.2, .05, 'x'))}</div>
       <div class="sec"><h2>Behaviour</h2>
-      ${row('Hide and show automatically', 'The dock slides away when you leave it, and rises when you touch the screen edge.', tg('autohide'))}
+      ${row('Hide and show automatically', 'The dock slides away when you leave it, and rises the moment you touch the screen edge. On by default since 1.3.', tg('autohide'))}
+      ${row('Hide delay', 'How long the dock waits after your pointer leaves it before it slides away.', seg('hideDelay', [['0', 'None'], ['200', '0.2 s'], ['500', '0.5 s'], ['1000', '1 s']]))}
       ${row('Hide the macOS Dock while YourperDock runs', 'Your own Dock settings are saved first and always come back: when you turn this off, quit YourperDock, or even if it crashes.', tg('hideMacDock'))}
       ${row('Keep windows clear of the dock', 'Zoomed windows stop just above the dock, like they do for Apple\'s. Uses Accessibility.', tg('keepClear'))}
       ${row('Open at login', '', tg('launchAtLogin'))}</div>`,
@@ -59,7 +60,8 @@ function pages() {
       <div class="sec"><h2>Motion</h2>
       ${row('Springs', 'Jelly is lively, calm barely overshoots, off is instant.', seg('motion', [['jelly', 'Jelly'], ['calm', 'Calm'], ['off', 'Off']]))}
       ${row('Frame rate', `Runs at your display's refresh rate (up to 240 Hz).`, `<span class="hz" id="hz">${INFO.fps} Hz</span>`)}
-      ${row('Interface sounds', 'Soft ticks on hover, press, drop and remove.', tg('sounds'))}</div>
+      ${row('Interface sounds', 'Soft ticks on hover, press, drop and remove.', tg('sounds'))}
+      ${row('Haptic feedback', 'A light tap as the dock settles on each icon, a firmer one when you open an app, and one when a drag crosses into or out of the dock or a stack and when it lands. macOS plays these only while your finger is on a Force Touch trackpad.', tg('haptics'))}</div>
       <div class="sec lidsec" id="lidsec"><h2>Lid</h2>
       <div class="row lidrow"><div class="lab"><b>Lid animation</b><small>As you close your MacBook the screen folds shut along a hinge line, following the lid degree by degree, and says good night. Opening it parts the fold again.</small><span class="na" id="lidna">Not available on this Mac</span></div><div class="ctl actions"><button class="btn flow" id="lidpv">${Y.ic('lid')}Preview</button>${tg('lidAnimation')}</div></div></div>`,
     keys: `<div class="sec"><h2>Shortcuts</h2>

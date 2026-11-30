@@ -9,7 +9,7 @@ const paths = names.map(n => '/Applications/' + n + '.app');
 const svgIcon = (i) => { const [bg, fg] = tones[i % tones.length]; return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect x="10" y="10" width="236" height="236" rx="56" fill="${bg}"/><rect x="10.5" y="10.5" width="235" height="235" rx="55.5" fill="none" stroke="rgba(0,0,0,.12)"/><text x="128" y="168" font-family="Georgia,serif" font-size="128" text-anchor="middle" fill="${fg}">${names[i][0]}</text></svg>`); };
 const fileSvg = (k) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><path d="M28 8h52l24 24v88H28z" fill="#fcfbf8" stroke="#857e71" stroke-width="3"/><path d="M80 8v24h24" fill="none" stroke="#857e71" stroke-width="3"/><rect x="40" y="70" width="52" height="22" rx="5" fill="${['#1f6b52', '#15130f', '#a8323f', '#5fae8f'][k % 4]}"/></svg>`);
 const listeners = {}; let acts = [];
-let S = { edge: 'bottom', display: 'primary', size: 48, magnify: true, magnification: 1.7, autohide: false, hideMacDock: false, theme: 'auto', sounds: false, motion: 'jelly', recents: true,
+let S = { edge: 'bottom', display: 'primary', size: 48, magnify: true, magnification: 1.7, autohide: false, hideDelay: 200, haptics: true, hideMacDock: false, theme: 'auto', sounds: false, motion: 'jelly', recents: true,
   pinned: paths.slice(0, 8), stacks: [{ path: '/Users/you/Downloads', view: 'fan' }, { path: '/Users/you/Documents', view: 'grid' }], trash: true,
   widgets: { clock: true, battery: true, volume: true, media: false }, shortcuts: { toggle: 'Alt+Command+D', focus: 'Alt+Command+F', settings: 'Alt+Command+,' }, updater: { auto: true, popup: true }, introSeen: true };
 try { Object.assign(S, JSON.parse(process.env.FAKE_SETTINGS || '{}')); } catch {}
@@ -32,7 +32,7 @@ const api = {
   pin: async (p, i) => { const pins = S.pinned.filter(x => x !== p); pins.splice(i == null ? pins.length : i, 0, p); S.pinned = pins; acts.push(['pin', p, i]); return pins; },
   unpin: async p => { S.pinned = S.pinned.filter(x => x !== p); acts.push(['unpin', p]); return S.pinned; },
   updater: async (name) => { if (name === 'state') return UPD; acts.push(['updater', name]); return UPD; },
-  whatsNew: async () => ({ version: '1.1.0', forVersion: '1.1.0', items: JSON.parse(process.env.FAKE_WN || 'null') || [{ icon: 'dock', text: 'Desktops on the dock: your Spaces with the one you are on marked, click one to go there' }, { icon: 'stack', text: 'Drop files on a stack to move them into its folder, or hold Option to copy them, with Undo' }, { icon: 'move', text: 'Drag a stack along the dock to reorder it, or drag it off to remove it' }, { icon: 'power', text: 'Open at Login for any app, from its right-click menu, under Options' }] }),
+  whatsNew: async () => ({ version: process.env.FAKE_WN_V || '1.1.0', forVersion: process.env.FAKE_WN_V || '1.1.0', items: JSON.parse(process.env.FAKE_WN || 'null') || [{ icon: 'dock', text: 'Desktops on the dock: your Spaces with the one you are on marked, click one to go there' }, { icon: 'stack', text: 'Drop files on a stack to move them into its folder, or hold Option to copy them, with Undo' }, { icon: 'move', text: 'Drag a stack along the dock to reorder it, or drag it off to remove it' }, { icon: 'power', text: 'Open at Login for any app, from its right-click menu, under Options' }] }),
   introData: async () => ({ version: '1.1.0', fps: 120 }), lagStats: async () => ({}), confirmMacDock: async () => true, widgetsNow: async () => {},
   pathFor: (f) => (f && f.name ? '/Users/you/Desktop/' + f.name : null), platform: 'darwin',
   // 1.1
@@ -41,7 +41,7 @@ const api = {
   stackUndo: async () => { acts.push(['stackUndo']); return 1; },
   loginItems: async () => ({ ok: true, list: [...LOGIN] }), setLoginItem: async (p, on) => { acts.push(['setLoginItem', p, !!on]); LOGIN = LOGIN.filter(x => x !== p); if (on) LOGIN.push(p); return { ok: true, on: !!on, list: [...LOGIN] }; },
 };
-for (const k of ['appOpen', 'appToggle', 'appCycle', 'appNewWindow', 'appQuit', 'appForceQuit', 'reveal', 'openWith', 'openFile', 'trashOpen', 'hover', 'rect', 'shown', 'focusDock', 'volume', 'media', 'calendar', 'openSettings', 'quit', 'openExternal', 'introDone', 'playIntro', 'whatsNewDone', 'playWhatsNew', 'updHeight'])
+for (const k of ['appOpen', 'appToggle', 'appCycle', 'appNewWindow', 'appQuit', 'appForceQuit', 'reveal', 'openWith', 'openFile', 'trashOpen', 'hover', 'rect', 'shown', 'focusDock', 'volume', 'media', 'calendar', 'openSettings', 'quit', 'openExternal', 'introDone', 'playIntro', 'whatsNewDone', 'playWhatsNew', 'updHeight', 'haptic'])
   api[k] = (...a) => { acts.push([k, ...a]); };
 contextBridge.exposeInMainWorld('ypd', api);
 contextBridge.exposeInMainWorld('__fake', { acts: () => JSON.parse(JSON.stringify(acts)), reset: () => { acts = []; }, emit, paths, names });

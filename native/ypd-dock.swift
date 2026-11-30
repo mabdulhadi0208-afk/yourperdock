@@ -22,12 +22,17 @@
 //      {"cmd":"dropzones","rects":[{"id":1,"x":0,"y":900,"w":800,"h":180}]}
 //                                                       1.1: where the docks are, for file drags (an empty list stops watching)
 //      {"cmd":"lid","on":true}                          1.2: read the hinge angle (on) or stop reading it (off)
-// Out: {"ev":"ready","ax":true,"protocol":4,"fps":120,"spaces":true,"lid":true}   ("lid": this helper knows the lid command)
+//      {"cmd":"haptic","kind":"alignment"}              1.3: a Force Touch trackpad tap: alignment, level or generic
+//                                                       (macOS plays it only while a finger is on the trackpad)
+//      {"cmd":"edges","rects":[{"id":1,"edge":"bottom","x":0,"y":0,"w":1512,"h":982}]}
+//                                                       1.3: the displays whose dock is hidden; an empty list stops watching
+// Out: {"ev":"ready","ax":true,"protocol":5,"fps":120,"spaces":true,"lid":true}   ("lid": this helper knows the lid command)
 //      {"ev":"fullscreen","on":true}  {"ev":"apps","why":"launch"}  {"ev":"guarded","n":10}  {"ev":"ax","on":false}
 //      {"ev":"spaces","ok":true,"displays":[{"display":"Main","spaces":[{"id":4,"n":1,"full":false,"current":true}]}],"switch":"number"}
 //      {"ev":"spacego","ok":false,"why":"ax"}       {"ev":"filedrag","id":1}  ({"id":null} when it leaves or ends)
 //      {"ev":"lid","supported":true,"angle":104}    1.2: each new hinge angle ({"supported":false} on a Mac without the sensor)
 //      {"ev":"lidclose","why":"clamshell"}           {"ev":"lidwake","why":"screens"}   the real close, and the wake after it
+//      {"ev":"edge","id":1}                          1.3: the pointer touched the edge of a display whose dock is hidden
 //
 // Why file drags need the helper: the dock window lets the pointer through to the apps behind it except while the pointer
 // is over the dock, and Electron only learns that from forwarded mouse moves. During a drag from Finder macOS sends no
@@ -36,7 +41,8 @@
 // YourperDock then lets that dock window catch the pointer, so the drop lands on the icon under it.
 //
 // Idle cost: none. No display links, and no timers except the lid reader while the lid animation is on (1.2, see below); only Accessibility observers, workspace notifications, and (while a
-// dock exists) a mouse monitor that wakes only while a mouse button is held and dragged.
+// dock exists) a mouse monitor that wakes only while a mouse button is held and dragged, plus (1.3, only while a dock is
+// hidden by auto-hide) one that wakes when the mouse moves, to bring the dock back from the edge.
 // "fps" is the main screen's maximumFramesPerSecond, for Settings; nothing here is paced by it.
 //
 // CLI: ypd-dock --selftest   print {"ok":true,"ax":bool,"fullscreen":bool,"protocol":4,"fps":N,"spaces":{...},"lid":{...},"checks":{...}}
@@ -48,7 +54,7 @@ import Foundation
 import IOKit
 import IOKit.hid
 
-let PROTOCOL = 4
+let PROTOCOL = 5
 func emit(_ obj: [String: Any]) {
     guard JSONSerialization.isValidJSONObject(obj), let d = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
     var bytes = [UInt8](d); bytes.append(10)
@@ -407,6 +413,56 @@ func watchDrags(_ on: Bool) {
     }
 }
 
+// MARK: - haptics and the edge watch (1.3)
+
+// the pattern for a kind (pure, checked by the self test); nil for anything unknown
+func hapticPattern(_ kind: String) -> NSHapticFeedbackManager.FeedbackPattern? {
+    switch kind {
+    case "alignment": return .alignment
+    case "level": return .levelChange
+    case "generic": return .generic
+    default: return nil
+    }
+}
+// the kind in a command line, or nil when it is not a haptic command (pure, checked by the self test)
+func hapticKind(_ line: String) -> String? {
+    guard let d = line.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+          (o["cmd"] as? String) == "haptic", let k = o["kind"] as? String, hapticPattern(k) != nil else { return nil }
+    return k
+}
+// always on the main thread (handle runs there)
+func playHaptic(_ kind: String) {
+    guard let p = hapticPattern(kind) else { return }
+    NSHapticFeedbackManager.defaultPerformer.perform(p, performanceTime: .now)
+}
+
+var edgeRects: [(id: Int, edge: String, r: CGRect)] = []
+var edgeMonitor: Any? = nil
+var edgeIn: Int? = nil
+// which hidden dock's edge a point (global top-left) touches, within 2 points of the edge (pure, checked by the self test)
+func hitEdge(_ p: CGPoint, _ rects: [(id: Int, edge: String, r: CGRect)]) -> Int? {
+    for e in rects {
+        let r = e.r
+        switch e.edge {
+        case "left": if p.x <= r.minX + 2 && p.x >= r.minX - 1 && p.y >= r.minY && p.y <= r.maxY { return e.id }
+        case "right": if p.x >= r.maxX - 3 && p.x <= r.maxX + 1 && p.y >= r.minY && p.y <= r.maxY { return e.id }
+        default: if p.y >= r.maxY - 3 && p.y <= r.maxY + 1 && p.x >= r.minX && p.x <= r.maxX { return e.id }
+        }
+    }
+    return nil
+}
+func watchEdges(_ on: Bool) {
+    if on, edgeMonitor == nil {
+        // a global monitor wakes only when the mouse moves, and only while some dock is hidden
+        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+            let hit = hitEdge(topLeft(NSEvent.mouseLocation), edgeRects)
+            if hit != edgeIn { edgeIn = hit; if let id = hit { emit(["ev": "edge", "id": id]) } }
+        }
+    } else if !on, let m = edgeMonitor {
+        NSEvent.removeMonitor(m); edgeMonitor = nil; edgeIn = nil
+    }
+}
+
 // MARK: - the lid angle (1.2)
 
 // Apple silicon MacBooks have a hinge sensor that shows up as a HID device: Apple's vendor ID, product 0x8104, usage page
@@ -546,6 +602,12 @@ func selfChecks() -> [String: Bool] {
     c["lidPace"] = lidInterval(angle: 120, movedAgo: 10, fps: 120) == 0.25 && lidInterval(angle: 80, movedAgo: 10, fps: 120) == 1.0 / 15.0
         && abs(lidInterval(angle: 130, movedAgo: 0.1, fps: 120) - 1.0 / 120.0) < 1e-9 && abs(lidInterval(angle: 40, movedAgo: 0.1, fps: 1000) - 1.0 / 240.0) < 1e-9
     c["hotkeyFlags"] = hotkeyFlags(262144) == [.maskControl] && hotkeyFlags(8650752) == [.maskControl, .maskSecondaryFn]
+    c["hapticParse"] = hapticKind("{\"cmd\":\"haptic\",\"kind\":\"alignment\"}") == "alignment" && hapticKind("{\"cmd\":\"haptic\",\"kind\":\"level\"}") == "level"
+        && hapticKind("{\"cmd\":\"haptic\",\"kind\":\"generic\"}") == "generic" && hapticKind("{\"cmd\":\"haptic\",\"kind\":\"boom\"}") == nil
+        && hapticKind("{\"cmd\":\"zone\"}") == nil && hapticPattern("alignment") == .alignment && hapticPattern("level") == .levelChange
+    let er: [(id: Int, edge: String, r: CGRect)] = [(id: 1, edge: "bottom", r: CGRect(x: 0, y: 0, width: 1512, height: 982)), (id: 2, edge: "bottom", r: CGRect(x: 1512, y: 0, width: 2560, height: 1440))]
+    c["edgeHit"] = hitEdge(CGPoint(x: 700, y: 981), er) == 1 && hitEdge(CGPoint(x: 700, y: 900), er) == nil && hitEdge(CGPoint(x: 2000, y: 1439.5), er) == 2
+        && hitEdge(CGPoint(x: 0.5, y: 400), [(id: 3, edge: "left", r: CGRect(x: 0, y: 0, width: 1512, height: 982))]) == 3
     return c
 }
 
@@ -589,6 +651,17 @@ func handle(_ line: String) {
         watchDrags(!dropRects.isEmpty)
     case "lid":
         lidSet((o["on"] as? Bool) ?? false)
+    case "haptic":
+        playHaptic((o["kind"] as? String) ?? "")
+    case "edges":
+        edgeRects = ((o["rects"] as? [[String: Any]]) ?? []).compactMap { (r: [String: Any]) -> (id: Int, edge: String, r: CGRect)? in
+            guard let id = (r["id"] as? NSNumber)?.intValue else { return nil }
+            func n(_ k: String) -> CGFloat { CGFloat((r[k] as? NSNumber)?.doubleValue ?? 0) }
+            let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+            return rect.width > 0 && rect.height > 0 ? (id: id, edge: (r["edge"] as? String) ?? "bottom", r: rect) : nil
+        }
+        edgeIn = nil
+        watchEdges(!edgeRects.isEmpty)
     default: break
     }
 }

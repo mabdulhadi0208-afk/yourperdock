@@ -35,7 +35,7 @@ function timed(name, fn) { return function (...a) { const t0 = performance.now()
 /* ------------------------------------------------------------------ settings */
 let S = Settings.sanitize({});
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
-function loadSettings() { let raw = {}; try { raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch {} S = Settings.sanitize(raw); return raw; }
+function loadSettings() { let raw = {}; try { raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch {} S = Settings.sanitize(raw); if (Settings.migrate(S)) { log('1.3: auto-hide turned on (once, said in What is new)'); save(); } return raw; }
 let saveT = null;
 function saveNow() { clearTimeout(saveT); saveT = null; try { fs.mkdirSync(path.dirname(settingsPath()), { recursive: true }); const tmp = settingsPath() + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(S, null, 2)); fs.renameSync(tmp, settingsPath()); } catch (e) { log('save failed', e); } }
 function save() { if (!saveT) saveT = setTimeout(saveNow, 250); }
@@ -73,7 +73,7 @@ function startHelper() {
   if (helper) return;
   helper = Native.Helper({ log: (m) => log(m), onEvent: (ev) => {
     if (!ev || typeof ev !== 'object') return;
-    if (ev.ev === 'ready') { helperFps = ev.fps || 0; helperProtocol = ev.protocol || 0; helperSpaces = !!ev.spaces; helperLid = ev.lid === true && helperProtocol >= 4; if (!helperLid) setLidSupport(false); log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); lastDropKey = ''; sendDropZones(); syncSpaces(); syncLid(); }
+    if (ev.ev === 'ready') { helperFps = ev.fps || 0; helperProtocol = ev.protocol || 0; helperSpaces = !!ev.spaces; helperLid = ev.lid === true && helperProtocol >= 4; if (!helperLid) setLidSupport(false); log('helper ready, protocol', ev.protocol, 'ax', ev.ax, 'fps', ev.fps); if (S.macDockBackup && macDock.hidden) helper.send({ cmd: 'guard', restore: require('./lib/macdock.js').restoreCommands(S.macDockBackup) }); sendZones(true); lastDropKey = ''; sendDropZones(); syncSpaces(); syncLid(); lastEdgeKey = ''; sendEdges(); }
     else if (ev.ev === 'fullscreen') { if (inFs !== !!ev.on) { inFs = !!ev.on; broadcastDock('dock:fullscreen', inFs); } }
     else if (ev.ev === 'apps') { clearTimeout(appsT); appsT = setTimeout(() => refreshApps('helper ' + ev.why), 120); }
     else if (ev.ev === 'guarded') log('helper guards the macOS Dock with', ev.n, 'commands');
@@ -82,6 +82,7 @@ function startHelper() {
     else if (ev.ev === 'filedrag') fileDragOver(ev.id == null ? null : ev.id);
     else if (ev.ev === 'lid') { if (typeof ev.supported === 'boolean') setLidSupport(ev.supported); if (Number.isFinite(ev.angle)) onLidAngle(ev.angle); }
     else if (ev.ev === 'lidclose') onLidClose(ev.why);
+    else if (ev.ev === 'edge') { const r = docks.get(ev.id); if (r && !r.win.isDestroyed() && !r.shown) try { r.win.webContents.send('dock:edge', true); } catch {} }
     else if (ev.ev === 'lidwake') onLidWake(ev.why);
   } });
   if (!helper.start()) helper = null;
@@ -140,6 +141,15 @@ function sendZones(force) {
   const z = Native.zoneFor({ edge: S.edge, winX, winY, pill: r.pill, screen: r.display.bounds });
   const key = JSON.stringify([z, on]); if (!force && key === lastZone) return; lastZone = key;
   helper.send({ cmd: 'zone', ...z }); helper.send({ cmd: 'keepclear', on });
+}
+
+// 1.3: while a dock is hidden (auto-hide), the helper watches for the pointer touching that display's edge and says so, so
+// the dock comes back even when the forwarded mouse moves do not reach its window. Shown docks: nothing is watched.
+let lastEdgeKey = '';
+function sendEdges() {
+  if (!helper || helperProtocol < 5) return; const rects = [];
+  for (const [id, r] of docks) { if (r.win.isDestroyed() || r.shown || hiddenByUser || !r.win.isVisible()) continue; const b = r.display.bounds; rects.push({ id, edge: S.edge, x: b.x, y: b.y, w: b.width, h: b.height }); }
+  const key = JSON.stringify(rects); if (key === lastEdgeKey) return; lastEdgeKey = key; helper.send({ cmd: 'edges', rects });
 }
 
 /* ------------------------------------------------------------------ 1.1: Spaces, and file drags into the click-through dock */
@@ -292,7 +302,16 @@ ipcMain.handle('stack:drop', async (_e, dest, files, copy) => {
 ipcMain.handle('stack:undo', async () => { const d = lastStackDrop; lastStackDrop = null; if (!d) return 0; const n = await Stacks.undoDrop(d, (f) => shell.trashItem(f)); for (const st of S.stacks || []) broadcastDock('stack:changed', st.path); return n; });
 ipcMain.handle('login:items', () => loginItems(false));
 ipcMain.handle('login:set', (_e, p, on) => setLoginItem(p, !!on));
-ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown; updateTicks(); sendZones(); });
+ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown; updateTicks(); sendZones(); sendEdges(); });
+// 1.3: haptics through the helper (protocol 5): alignment, level or generic. Only with Settings, Haptic feedback on, and
+// at most one alignment tap per 50 ms whatever the renderer asks. macOS plays them only while a finger is on a Force Touch trackpad.
+const HAPTIC_KINDS = ['alignment', 'level', 'generic']; let hapticAt = 0;
+function haptic(kind) {
+  if (!S.haptics || !HAPTIC_KINDS.includes(kind) || !helper || helperProtocol < 5) return false;
+  if (kind === 'alignment') { const n = Date.now(); if (n - hapticAt < 50) return false; hapticAt = n; }
+  helper.send({ cmd: 'haptic', kind }); return true;
+}
+ipcMain.on('dock:haptic', (_e, kind) => haptic(kind));
 ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(true, { forward: true }); } } catch {} });
 ipcMain.handle('dock:pin', (_e, p, index) => { if (!okPath(p)) return S.pinned; const pins = S.pinned.filter(x => x !== p); pins.splice(Number.isInteger(index) ? Math.max(0, Math.min(pins.length, index)) : pins.length, 0, p); patch({ pinned: pins }); return S.pinned; });
 ipcMain.handle('dock:unpin', (_e, p) => { patch({ pinned: S.pinned.filter(x => x !== p) }); return S.pinned; });
@@ -515,6 +534,8 @@ async function selfTest() {
     if (IS_MAC) ok(await until(() => helperProtocol >= 3, 5000), `the helper speaks protocol 3 (${helperProtocol}; Spaces API ${helperSpaces ? 'found' : 'missing'})`);
     ok(LidMath.progress(120) === 0 && LidMath.progress(LidMath.CLOSED) === 1 && typeof lidPreview === 'function', `1.2 lid fold parts load (sensor ${lidSupported === true ? 'found' : lidSupported === false ? 'not on this Mac' : 'not asked yet'})`);
     if (IS_MAC) ok(await until(() => helperProtocol >= 4, 5000), `the helper speaks protocol 4 (${helperProtocol})`);
+    if (IS_MAC) ok(await until(() => helperProtocol >= 5, 5000), `the helper speaks protocol 5, haptics and the edge watch (${helperProtocol})`);
+    ok(S.hideDelay === 200 || Settings.HIDE_DELAYS.includes(S.hideDelay), `1.3: auto-hide waits ${S.hideDelay} ms, haptics ${S.haptics ? 'on' : 'off'}`);
     ok(typeof loginItems === 'function' && typeof setLoginItem === 'function', 'login items are wired (not asked here: that would need the Automation prompt)');
     const helperOk = !IS_MAC || !!helper; ok(helperOk, 'native helper started' + (helper ? '' : ' (not on this OS)'));
   } catch (e) { ok(false, 'self test crashed: ' + e.message); }
@@ -524,4 +545,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, lidPreview, dropLid } };
+module.exports = { _test: { haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, lidPreview, dropLid } };

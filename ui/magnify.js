@@ -7,11 +7,14 @@
   'use strict';
   // Lumen's jelly presets, toned down for the dock: a whisper of overshoot, lively, settles fast
   const SPRINGS = {
-    mag: { k: 520, c: 40 },      // zeta ~0.88: magnification follows the pointer with no stepping and almost no wobble
+    mag: { k: 680, c: 50 },      // 1.3, zeta ~0.96: tuned for 120 Hz, follows the pointer closely with no wobble at all
     jelly: { k: 300, c: 22 },    // zeta 0.64: Lumen's jelly, for lifts and reveals
     calm: { k: 240, c: 25.5 },   // zeta 0.82
     pop: { k: 420, c: 24 },      // zeta 0.59: launch bounce, stack fan
-    reveal: { k: 260, c: 24 },   // zeta 0.74: auto-hide rise with a gentle overshoot
+    reveal: { k: 260, c: 24 },   // zeta 0.74: kept for the films
+    leave: { k: 420, c: 40 },    // 1.3, zeta ~0.98: auto-hide slides away, quick and calm, no bounce
+    rise: { k: 720, c: 46 },     // 1.3, zeta ~0.86: back at once from the edge, a whisper of overshoot
+    glide: { k: 560, c: 46 },    // 1.3, zeta ~0.97: the label gliding from icon to icon
   };
   const H = 1 / 480;
   // advance one spring {v, vel} toward target t over dt seconds; returns true while it still moves

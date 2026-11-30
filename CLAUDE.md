@@ -36,7 +36,7 @@ name exactly YourperDock.
   `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
 - `native/`: `ypd-dock.swift` (the helper: fullscreen, app events, keep windows clear, window actions, the Dock guard,
   and since 1.1 Spaces (`CGSCopyManagedDisplaySpaces`, looked up at run time) with switching through the Mission Control
-  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), since 1.2 the lid angle (`lid` in and out), protocol 4,
+  shortcuts, and file drags over the dock (a global mouse monitor; `dropzones` in, `filedrag` out), since 1.2 the lid angle (`lid` in and out), since 1.3 haptics (`haptic` in) and the edge watch (`edges` in, `edge` out), protocol 5,
   `--selftest` runs built-in checks), `dockwin.mm` (window add-on: `makeDock`, `catchesPointer`), `build.sh`.
 - 1.1: the dock window is click-through, and a drag from Finder sends it no mouse moves, so file drops only work because
   the helper says when a file drag is over a dock and `main.js` (`fileDragOver`) lets that window catch the pointer.
@@ -51,5 +51,14 @@ name exactly YourperDock.
   under 98 degrees and destroys it when the fold is open again (`lid:idle`, plus a guard). Setting `lidAnimation`
   (Settings, Look and motion, Lid, with Preview). `test/lid.js` covers it with the fake helper (`fake:lid`, `fake:lidclose`,
   `fake:lidwake`, `fake:nolid`) and writes shots of the fold.
+- 1.3, quick hide and haptics: auto-hide is on by default and turned on once for updates (`Settings.migrate`, local flag
+  `autohide13`); `hideDelay` (0, 200, 500, 1000 ms) counts from the moment the pointer leaves (`autoHideCheck` in
+  `ui/dock.js`, on the swappable clock `CLK`); resting on the screen edge holds the dock up (no flicker); springs
+  `leave`, `rise` and `glide` (the label) in `ui/magnify.js`. While a dock is hidden `main.js` (`sendEdges`) has the
+  helper watch that display's edge (a global mouse-moved monitor, only while hidden) and its `edge` event reveals it.
+  Haptics: the renderer's `haptic(kind)` (alignment rate limited to one per 60 ms) -> `dock:haptic` -> `haptic()` in
+  main (setting `haptics`, protocol 5, 50 ms limit) -> `{"cmd":"haptic","kind":...}` -> `NSHapticFeedbackManager` on
+  the helper's main thread. `test/hide13.js` (timing on a fake clock, the edge, no flicker, haptic kinds in the dock) and
+  `test/haptics13.js` (main and the fake helper) cover it.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
