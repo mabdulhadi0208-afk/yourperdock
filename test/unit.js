@@ -134,10 +134,29 @@ ok(MD.isHidden('1', '1000') && !MD.isHidden('0', '1000') && !MD.isHidden('1', '0
   const taken = new Set(); ok(Stacks.freeName(dst, 'a.txt', taken) === 'a 2.txt' && Stacks.freeName(dst, 'a.txt', taken) === 'a 3.txt' && Stacks.freeName(dst, '.hidden', new Set()) === '.hidden', 'free names count up like Finder');
 
   /* updater and What's new */
-  const U = require('../lib/updater.js');
+  const U = require('../lib/updater.js'), pkg0 = require('../package.json');
   ok(U._semver.newer('1.0.1', '1.0.0') && !U._semver.newer('1.0.0', '1.0.0') && U._semver.newer('v1.10.0', '1.9.9'), 'version maths');
   const src = fs.readFileSync(path.join(ROOT, 'lib', 'updater.js'), 'utf8');
   ok(/mabdulhadi0208-afk\/yourperdock/.test(src) && /YourperDock-mac-arm64\.zip/.test(src) && /YourperDock-mac-arm64\.dmg/.test(src) && !/mabdulhadi0208-afk\/surge/.test(src), 'the updater points at mabdulhadi0208-afk/yourperdock and its YourperDock-mac-arm64 assets');
+  /* 1.5.2: Developer ID. The updater reads who signed a staged update for the card, and never refuses one for it:
+     1.5.1 and before are ad-hoc, 1.5.2 on are Developer ID (team F44TV4P765), and ad-hoc copies must take the signed one */
+  { const DEV = 'Executable=/x/YourperDock.app/Contents/MacOS/YourperDock\nIdentifier=app.yourperdock\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+7 location=embedded\nSignature size=9000\nAuthority=Developer ID Application: Nauman Munir (F44TV4P765)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=1 Dec 2026 at 10:00:00\nTeamIdentifier=F44TV4P765\n';
+    const ADHOC = 'Executable=/x/YourperDock.app/Contents/MacOS/YourperDock\nIdentifier=app.yourperdock\nCodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1+7 location=embedded\nSignature=adhoc\nTeamIdentifier=not set\n';
+    ok(U._signerOf(DEV).kind === 'developer-id' && U._signerOf(DEV).team === 'F44TV4P765', 'a Developer ID update from team F44TV4P765 reads as signed');
+    ok(U._signerOf(ADHOC).kind === 'adhoc' && U._signerOf(ADHOC).team === null, 'an ad-hoc copy (1.5.1 and before) reads as ad-hoc');
+    ok(U._signerOf(DEV.replace(/F44TV4P765/g, 'ABCDE12345')).kind === 'other' && U._signerOf('').kind === 'unknown' && U._signerOf('Authority=Developer ID Application: X (F44TV4P765)\nTeamIdentifier=ABCDE12345').kind === 'other', 'another team, a mismatched team or no answer never reads as YourperDock\'s Developer ID');
+    const ins = src.slice(src.indexOf('async function install()'), src.indexOf('async function poll') > 0 ? src.indexOf('async function poll') : undefined), dl = src.slice(src.indexOf('async function doDownload()'), src.indexOf('async function install()'));
+    ok(!/signed|signer|codesign/.test(ins) && !/signed\s*[!=]==|sig\.kind\s*[!=]==|throw[^;]*sign/i.test(dl), 'the signature is never a gate: ad-hoc to Developer ID (and back) installs as before');
+    const B = pkg0.build, SB = require('../build/mac-signed.js'); const ent = f => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/<!--[\s\S]*?-->/g, '');   // the keys, not the comments
+    ok(B.mac.identity === null && !('identity' in SB.mac) && SB.mac.hardenedRuntime === true && SB.mac.notarize === true, 'package.json stays unsigned (local and ad-hoc builds); build/mac-signed.js hardens and notarizes');
+    ok(SB.mac.extraFiles[0].to === 'MacOS/ypd-dock' && SB.mac.extraResources[0].to === 'native/ypd-dockwin.node' && SB.appId === 'app.yourperdock' && JSON.stringify(SB.mac.extendInfo) === JSON.stringify(B.mac.extendInfo), 'the signed build ships the same helper, add-on and Info.plist');
+    ok(SB.mac.signIgnore.some(r => new RegExp(r).test('/a/YourperDock.app/Contents/MacOS/ypd-dock')) && SB.mac.signIgnore.some(r => new RegExp(r).test('/a/YourperDock.app/Contents/Resources/native/ypd-dockwin.node')) && !SB.mac.signIgnore.some(r => new RegExp(r).test('/a/YourperDock.app/Contents/MacOS/YourperDock')), 'the helper and the add-on keep the signature CI gave them (own identifier, no Electron entitlements)');
+    const app = ent(SB.mac.entitlements), inh = ent(SB.mac.entitlementsInherit), hlp = ent('build/entitlements.helper.plist');
+    ok(/allow-jit/.test(app) && /automation\.apple-events/.test(app) && /allow-jit/.test(inh) && !/apple-events/.test(inh), 'entitlements: JIT for Electron, Apple Events (osascript) for the app only');
+    ok(![app, inh, hlp].some(x => /disable-library-validation|get-task-allow|allow-dyld-environment/.test(x)) && !/<key>/.test(hlp), 'no library validation off, no debugging, no DYLD, and the helper asks for no exceptions');
+    const wf = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build.yml'), 'utf8');
+    ok(/secrets\.CSC_LINK/.test(wf) && !/MAC_CERT_P12/.test(wf) && /--config build\/mac-signed\.js/.test(wf) && /--sign - /.test(wf) && /--identifier app\.yourperdock\.ypd-dock/.test(wf), 'CI signs with Developer ID when CSC_LINK is set and keeps ad-hoc without it');
+    ok(wf.indexOf('notarize-dmg.sh') > wf.indexOf('Publish the zip') && wf.indexOf('notarize-dmg.sh') < wf.indexOf('Add the DMG to the release'), 'zip first; the DMG is notarized and stapled before it is added'); }
   const pkg = require('../package.json');
   ok(WN.WHATS_NEW.version === pkg.version, `WHATS_NEW is for this version (${WN.WHATS_NEW.version})`);
   ok(WN.wantsWhatsNew(pkg.version, '0.9.0') && !WN.wantsWhatsNew(pkg.version, pkg.version) && !WN.wantsWhatsNew('9.9.9', null), 'What\'s new plays once, for this version only');

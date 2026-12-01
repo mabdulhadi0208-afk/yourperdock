@@ -1,4 +1,8 @@
-/* 1.5.1: the little shelf in the rail lives the update with you. When an update is ready (or you arrive on the new
+/* 1.5.2: signed and notarized. The updater reads who signed the update it staged (codesign, information only), and when
+   it is YourperDock's Apple Developer ID the card stamps a seal on the icon (one emerald ring leaves it, the chip under
+   the version lands as "Apple notarized"), says why it matters (permissions stay granted across updates), and the
+   last restart beat says so too. Anything else reads "Verified" as before.
+   1.5.1: the little shelf in the rail lives the update with you. When an update is ready (or you arrive on the new
    version) two of its tiles trade places on an arc, the move you now make in Settings, Apps in the dock, and an emerald
    tick lands on the one that arrived. During the restart the shelf follows the three beats: on Away its tiles tuck down
    one after another, on Swap the middle one turns over to its new face, and on Back they rise into place again.
@@ -38,6 +42,14 @@ function trade() {
   b.animate([{ transform: 'none' }, { transform: `translate3d(${-dx / 2}px,3px,0) scale(.85)`, offset: .5 }, { transform: `translate3d(${-dx}px,0,0)` }], { duration: 760, easing: ease });
   const k = $('#mtick'); k.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.15)', offset: .45 }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 640, easing: ease, fill: 'forwards' });
 }
+// 1.5.2: the seal, once per staged update
+let sealed = '';
+function seal(v) {
+  if (sealed === v) return; sealed = v; const ch = $('#verified');
+  if (RM) return; const ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out';
+  $('#seal').animate([{ opacity: 0, transform: 'scale(.86)' }, { opacity: .95, transform: 'scale(1)', offset: .2 }, { opacity: 0, transform: 'scale(1.42)' }], { duration: 1100, delay: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  ch.animate([{ opacity: 0, transform: 'translateY(4px) scale(1.35)' }, { opacity: 1, transform: 'none' }], { duration: 640, delay: 420, easing: ease, fill: 'backwards' });
+}
 let folded = null;
 function foldShut() { if (RM || folded) return; folded = $('#card').animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.04)', opacity: 1, offset: .8 }, { transform: 'scaleY(.04)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }); }
 function unfold() { if (folded) { folded.cancel(); folded = null; } }
@@ -54,7 +66,7 @@ function paint(u) {
   const E = Y.esc;
   const T = { available: ['New version', `YourperDock <em>${E(L)}</em> is here`, 'It downloads in the background. You choose when to restart.'], checking: ['Software update', 'Looking for updates', 'One moment.'],
     downloading: ['Downloading', `Getting YourperDock <em>${E(L)}</em>`, 'Keep working, the dock stays right where it is.'], unpacking: ['Almost there', `Checking <em>${E(L)}</em>`, 'Making sure the download is complete and exactly the release.'],
-    ready: ['Ready to install', `YourperDock <em>${E(L)}</em> is ready`, 'Restart now. It takes about 3 seconds, your dock and settings stay exactly as they are, and Apple\'s Dock never flickers back.'],
+    ready: ['Ready to install', `YourperDock <em>${E(L)}</em> is ready`, U.signed === 'developer-id' ? 'Restart now, about 3 seconds. It is signed with YourperDock\'s Apple Developer ID and notarized, so the permissions you granted stay granted.' : 'Restart now. It takes about 3 seconds, your dock and settings stay exactly as they are, and Apple\'s Dock never flickers back.'],
     installing: ['Restarting', 'See you in a moment', 'Closing YourperDock.'],
     error: dlErr ? ['Update paused', `<em>${E(L)}</em> did not finish`, ''] : U.errorKind === 'check' ? ['Update paused', 'Could not check', ''] : ['Update paused', 'Not this time', ''],
     uptodate: ['All good', 'YourperDock is up to date', ''], updated: ['You are on the new version', `Welcome to YourperDock <em>${E(C)}</em>`, 'Here is what changed.'] }[st] || ['Software update', 'Update YourperDock', ''];
@@ -71,7 +83,7 @@ function paint(u) {
   restartT.forEach(clearTimeout); restartT = [];
   const beat = (k) => { $('#rsf').style.setProperty('--r', k / 3); $('#mini').dataset.k = st === 'installing' ? String(k) : ''; document.querySelectorAll('.rsl').forEach(x => x.classList.toggle('on', +x.dataset.k <= k)); };
   $('#rs').classList.toggle('show', st === 'installing'); if (st !== 'installing') beat(0);
-  if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say('Opening YourperDock again.', 2400, 3); restartT.push(setTimeout(() => { if (U.status === 'installing') foldShut(); }, 2900)); } else unfold();
+  if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say(U.signed === 'developer-id' ? 'Opening YourperDock again, permissions and all.' : 'Opening YourperDock again.', 2400, 3); restartT.push(setTimeout(() => { if (U.status === 'installing') foldShut(); }, 2900)); } else unfold();
   $('#dl').classList.toggle('show', st === 'downloading'); $('#pc').textContent = p;
   $('#m1').innerHTML = U.size ? `<b>${fmt(U.bytes || 0)}</b> of ${fmt(U.size)}` : `<b>${fmt(U.bytes || 0)}</b>`;
   $('#m2').innerHTML = recon ? 'waiting for GitHub' : U.speed > 1024 ? `<b>${fmt(U.speed)}/s</b>${U.eta ? ', about ' + secs(U.eta) + ' left' : ''}` : 'starting';
@@ -82,6 +94,7 @@ function paint(u) {
   const news = (st === 'available' || st === 'ready' || st === 'updated') && U.whatsNew?.length; $('#notes').classList.toggle('show', !!news);
   if (news) { $('#nh').innerHTML = `What is new in ${E(st === 'updated' ? C : L)} <span>${U.whatsNew.length} change${U.whatsNew.length === 1 ? '' : 's'}</span>`; $('#news').innerHTML = U.whatsNew.map((t, i) => `<li style="--i:${i}"><b>${i + 1}</b><span>${E(t)}</span></li>`).join(''); }
   $('#verified').style.visibility = ['ready', 'installing', 'updated', 'unpacking'].includes(st) ? 'visible' : 'hidden';
+  { const sg = U.signed === 'developer-id' && ['ready', 'installing'].includes(st), ch = $('#verified'); if (ch.classList.contains('signed') !== sg) { ch.classList.toggle('signed', sg); ch.innerHTML = Y.ic('shield') + (sg ? 'Apple notarized' : 'Verified'); } if (sg && st === 'ready') seal(L); }
   const b = $('#go'); b.disabled = false;
   if (st === 'ready') b.textContent = 'Restart now'; else if (st === 'downloading') b.textContent = 'Cancel'; else if (st === 'error') b.textContent = 'Try again';
   else if (st === 'checking' || st === 'installing' || st === 'unpacking') { b.innerHTML = `<i class="sp"></i>${st === 'installing' ? 'Restarting' : st === 'unpacking' ? 'Verifying' : 'Checking'}`; b.disabled = true; }

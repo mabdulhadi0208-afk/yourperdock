@@ -56,13 +56,13 @@ async function shots(theme) {
   // the intro: the title, the assembled dock mid-sweep, the cards, the tutorial
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('intro.html'));
   await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(3550); await save(w, 'intro-drop', theme);
-  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(3500); await save(w, 'intro-apps151', theme); await wait(2400); await save(w, 'intro-cards', theme); await wait(3900); await save(w, 'intro-tutorial', theme); w.destroy();
+  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(3500); await save(w, 'intro-apps151', theme); await wait(2700); await save(w, 'intro-signed152', theme); await wait(3000); await save(w, 'intro-cards', theme); await wait(3900); await save(w, 'intro-tutorial', theme); w.destroy();
   process.env.FAKE_WN = JSON.stringify(require('../lib/whatsnew.js').WHATS_NEW.items); process.env.FAKE_WN_V = require('../package.json').version;
-  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(1400); await save(w, 'whatsnew-glass14', theme); w.destroy();
+  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(1400); await save(w, 'whatsnew-glass14', theme); await wait(2300); await save(w, 'whatsnew-signed152', theme); w.destroy();
   // the update card
   for (const [name, st] of [['update-available', { status: 'available', current: '1.3.0', latest: 'v1.4.0', size: 104857600, whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }],
     ['update-downloading', { status: 'downloading', current: '1.3.0', latest: 'v1.4.0', size: 104857600, bytes: 64487424, speed: 9.2 * 1048576, eta: 4, attempt: 1 }],
-    ['update-ready', { status: 'ready', current: '1.3.0', latest: 'v1.4.0', whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }]]) {
+    ['update-ready', { status: 'ready', current: '1.3.0', latest: 'v1.4.0', signed: 'developer-id', whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }]]) {
     process.env.FAKE_UPDATER = JSON.stringify(st); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(1200); await save(w, name, theme); w.destroy();
   }
   // the restart track, mid-swap

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The native helper (Contents/MacOS/ypd-dock) runs under the hardened runtime with no exceptions: it is plain Swift
+     on system frameworks (ScreenCaptureKit weak-linked, private CoreGraphics symbols looked up with dlsym in the
+     already loaded SkyLight), runs only Apple's own tools (defaults, killall), loads no other team's code, has no JIT
+     and sends no Apple Events. Screen Recording, Input Monitoring and Accessibility are privacy permissions the user
+     grants, not entitlements. Kept as a file so CI and the tests can show the helper asks for nothing. -->
+<plist version="1.0">
+  <dict/>
+</plist>

@@ -5,6 +5,8 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
 
 **Download:** [YourperDock-mac-arm64.dmg](https://github.com/mabdulhadi0208-afk/yourperdock/releases/latest/download/YourperDock-mac-arm64.dmg)
 (Apple silicon). Open the DMG, drag YourperDock to Applications, and open it from there. It updates itself after that.
+Since 1.5.2 it is signed with an Apple Developer ID and notarized by Apple, so macOS opens it without a warning and keeps
+Screen Recording, Input Monitoring and Accessibility granted across updates.
 
 ## What it does
 
@@ -104,7 +106,8 @@ YourperDock starts on Linux too (for tests): the Mac-only parts stay quiet.
 
 Bump `version` in `package.json` (and `package-lock.json`), rewrite `WHATS_NEW` in `lib/whatsnew.js` and
 `RELEASE_NOTES.md`, and push to `main`. `.github/workflows/build.yml` runs `npm test`, builds the native helper, packages
-and signs the app (with the `MAC_CERT_P12` and `MAC_CERT_PASSWORD` secrets when they exist, ad-hoc otherwise), runs the
+and signs the app (1.5.2: with the Developer ID in the `CSC_LINK` and `CSC_KEY_PASSWORD` secrets, hardened runtime and
+notarization with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`; ad-hoc when `CSC_LINK` is empty), runs the
 release gate (self test, launch, a real self-update swap and relaunch, Apple's Dock restored after `kill -9` and after a
 normal quit) and publishes `YourperDock-mac-arm64.dmg` and `YourperDock-mac-arm64.zip`. The in-app updater downloads
 exactly those names.

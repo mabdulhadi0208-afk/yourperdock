@@ -1,3 +1,10 @@
+## YourperDock 1.5.2: signed, sealed, and it remembers
+
+- YourperDock is now signed with its Apple Developer ID and notarized by Apple, so macOS opens it without a warning and knows every update comes from the same developer
+- Screen Recording, Input Monitoring and Accessibility now stay granted across updates. This one update still changes how macOS recognises YourperDock, so turn them on once more in System Settings, Privacy and Security (Settings in YourperDock has a button for each). From now on they stick
+- The update card checks who signed each update: a signed one gets a seal and says Apple notarized, and the restart says your permissions come along
+- The intro and What's new show the permissions ticking on and staying lit while the dock updates under them
+
 ## YourperDock 1.5.1: your apps, your dock
 
 - Choose the apps on your dock: Settings, Apps and stacks, Apps in the dock lists every app your dock keeps, in order. Drag a row to move it, press Remove (with Undo), or use Option and the arrow keys

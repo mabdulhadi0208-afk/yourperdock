@@ -1,4 +1,6 @@
-/* 1.4: under the version a small dock plays the release once: it swells in a wave, then the glass fold: it tilts back
+/* 1.5.2: after the glass fold, the small dock is sealed: an emerald seal with a shield stamps onto it, one ring leaves
+   it, every tile turns over as an update lands under the seal, and a caption says the permissions stay granted.
+   1.4: under the version a small dock plays the release once: it swells in a wave, then the glass fold: it tilts back
    about its bottom edge and darkens from the top, then clears.
    YourperDock's What's new film: it plays once after an update. The letterbox opens, the version number arrives at
    monument size, and this version's changes (WHATS_NEW in lib/whatsnew.js, only this version's) rise in one by one. */
@@ -39,6 +41,12 @@
       wdk.animate([{ transform: 'perspective(500px) rotateX(0deg)' }, { transform: 'perspective(500px) rotateX(48deg)', offset: .45 }, { transform: 'perspective(500px) rotateX(48deg)', offset: .6 }, { transform: 'perspective(500px) rotateX(0deg)' }], { duration: 2000, easing: 'cubic-bezier(.45,0,.2,1)' });
       const sh = document.createElement('span'); sh.className = 'glass14'; sh.style.borderRadius = '18px'; wdk.appendChild(sh);
       sh.animate([{ opacity: 0 }, { opacity: 1, offset: .45 }, { opacity: 1, offset: .6 }, { opacity: 0 }], { duration: 2000 }).onfinish = () => sh.remove(); }, 3700);
+    // 1.5.2: the seal, then an update lands under it and nothing has to be granted again
+    setTimeout(() => { cap('Signed: permissions stay', wdk, 2600);
+      const s = document.createElement('b'); s.className = 'wseal152'; s.innerHTML = Y.ic('shield'); wdk.appendChild(s);
+      s.animate([{ opacity: 0, transform: 'scale(1.9)' }, { opacity: 1, transform: 'scale(.94)', offset: .3 }, { opacity: 1, transform: 'none', offset: .4 }, { opacity: 1, transform: 'none', offset: .85 }, { opacity: 0, transform: 'scale(.92)' }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)', fill: 'both' }).onfinish = () => s.remove();
+      setTimeout(() => { Y.sound('drop'); ripple(s); }, 640);
+      tiles.forEach((t, i) => t.animate([{ transform: 'perspective(260px) rotateY(0deg)' }, { transform: 'perspective(260px) rotateY(90deg) scale(.94)', opacity: .55, offset: .45 }, { transform: 'perspective(260px) rotateY(0deg)', opacity: 1 }], { duration: 460, delay: 1000 + i * 60, easing: 'cubic-bezier(.3,0,.2,1)' })); }, 6000);
   })();
   window.__wn = { end };
 })();

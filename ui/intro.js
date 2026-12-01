@@ -12,6 +12,10 @@
    3f. (1.5.1) Your apps, your order: the dock lifts two icons and they trade places on an arc, the way a row moves in
       Settings, Apps in the dock, then an emerald check pops on the one that landed (kept in the dock), and the hinge
       line under the dock pulses once: the lid sensor answering.
+   3g. (1.5.2) Signed, and it remembers: three permission chips (Screen Recording, Input Monitoring, Accessibility) rise
+      over the dock and tick on one by one, an emerald seal stamps onto the dock, then the dock updates (every icon
+      turns over, as on a real update) and the chips stay lit through it: with the Apple Developer ID signature,
+      macOS keeps what you granted.
    4. Three cards: what makes it the perfect dock, and the refresh rate it runs at on this Mac.
    5. The tutorial: hover the dock to magnify it (it is live), drag to arrange, hold or right-click for more, and where
       Settings live. Skip or Escape end it at any point. Transform and opacity only; every loop stops when it settles. */
@@ -146,11 +150,33 @@ const bars = [$('#bt'), $('#bb')];
       ck.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'scale(1)', offset: .3 }, { opacity: 1, transform: 'scale(1)', offset: .8 }, { opacity: 0, transform: 'scale(.9)' }], { duration: 1150, easing: sp }).onfinish = () => ck.remove();
       const hinge = document.createElement('i'); hinge.className = 'hinge151'; dk.appendChild(hinge);
       hinge.animate([{ opacity: 0, transform: 'scaleX(.2)' }, { opacity: 1, transform: 'scaleX(1)', offset: .4 }, { opacity: 0, transform: 'scaleX(1.04)' }], { duration: 900, delay: 200, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => hinge.remove(); }; });
+  // 1.5.2: signed and notarized. The permissions tick on, a seal stamps onto the dock, the dock updates under them, and
+  // they hold: granted once, kept across updates. Transform and opacity only; everything it adds is removed after.
+  at(17700, () => { const film = document.querySelector('.film'), fr = film.getBoundingClientRect(), r = dk.getBoundingClientRect();
+    const row = document.createElement('div'); row.className = 'perm152';
+    row.innerHTML = ['Screen Recording', 'Input Monitoring', 'Accessibility'].map(t => `<span><b>${Y.ic('check')}</b>${t}</span>`).join(''); film.appendChild(row);
+    row.style.transform = `translate3d(${(r.left - fr.left + r.width / 2 - row.offsetWidth / 2).toFixed(0)}px,${(r.top - fr.top - 70).toFixed(0)}px,0)`;
+    const chips = [...row.children];
+    chips.forEach((c, i) => { c.animate([{ opacity: 0, transform: 'translateY(10px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 560, delay: i * 110, easing: sp, fill: 'both' });
+      c.querySelector('b').animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.2)', offset: .5 }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 260 + i * 140, easing: sp, fill: 'both' });
+      setTimeout(() => Y.sound('hover'), 260 + i * 140); });
+    const seal = document.createElement('b'); seal.className = 'seal152'; seal.innerHTML = Y.ic('shield'); dk.appendChild(seal);
+    seal.animate([{ opacity: 0, transform: 'scale(1.9)' }, { opacity: 1, transform: 'scale(.94)', offset: .55 }, { opacity: 1, transform: 'none', offset: .7 }, { opacity: 1, transform: 'none', offset: .88 }, { opacity: 0, transform: 'scale(.9)' }], { duration: 2100, delay: 620, easing: 'cubic-bezier(.3,0,.2,1)', fill: 'both' }).onfinish = () => seal.remove();
+    setTimeout(() => Y.sound('drop'), 1000);
+    const ring = document.createElement('i'); ring.className = 'ring152'; dk.appendChild(ring);
+    ring.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: .9, transform: 'scale(1)', offset: .2 }, { opacity: 0, transform: 'scale(2.2)' }], { duration: 800, delay: 1000, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'both' }).onfinish = () => ring.remove();
+    // the update: every icon turns over to its new face while the chips hold, then the chips give one small nod
+    setTimeout(() => items.forEach((it, i) => { const face = it.el.querySelector('i'); if (face) face.animate([{ transform: 'perspective(300px) rotateY(0deg)' }, { transform: 'perspective(300px) rotateY(90deg) scale(.94)', opacity: .55, offset: .45 }, { transform: 'perspective(300px) rotateY(0deg)', opacity: 1 }], { duration: 460, delay: i * 45, easing: sp }); }), 1350);
+    setTimeout(() => chips.forEach((c, i) => c.animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.05)', offset: .4 }, { transform: 'none' }], { duration: 480, delay: i * 70, easing: sp })), 1800);
+    const cap = document.createElement('span'); cap.className = 'cap13'; cap.textContent = 'Signed by Apple: granted once, kept across updates'; film.appendChild(cap);
+    cap.style.transform = `translate3d(${(r.left - fr.left + r.width / 2 - cap.offsetWidth / 2).toFixed(0)}px,${(r.top - fr.top - 116).toFixed(0)}px,0)`;
+    cap.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .85 }, { opacity: 0 }], { duration: 2400, delay: 500 }).onfinish = () => cap.remove();
+    row.animate([{ opacity: 1, transform: row.style.transform }, { opacity: 0, transform: row.style.transform + ' translateY(-12px)' }], { duration: 420, delay: 2500, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).onfinish = () => row.remove(); });
   // the cards and the refresh rate
-  at(17600, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
+  at(20800, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
   // the tutorial
-  at(21200, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
-  at(21800, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
+  at(24400, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
+  at(25000, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
 })();
 window.__intro = { get step() { return step; }, showStep, end, items };
 })();

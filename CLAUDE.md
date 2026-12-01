@@ -89,8 +89,17 @@ name exactly YourperDock.
   is wanted. `{"cmd":"lid","grant":true}` calls IOHIDRequestAccess and opens Privacy_ListenEvent; `{"cmd":"lid","check":true}`
   looks again (Settings focus). Pure parts checked by `--selftest`: `lidMatch`, `lidWhy`, `hexCode`. Protocol stays 6.
   `main.js` keeps `lidWhy`/`lidAccess` (in `lidState()`); Settings shows `#lidinputrow` (Allow Input Monitoring), never
-  Not available, when why is permission. The app is ad-hoc signed, so macOS may drop Screen Recording and Input
-  Monitoring after an update (the release notes say so). `test/apps151.js` covers both (fake helper `YPD_FAKE_LID=permission`).
+  Not available, when why is permission. `test/apps151.js` covers both (fake helper `YPD_FAKE_LID=permission`).
+- 1.5.2, Developer ID: CI signs with the `CSC_LINK` secret (`.github/ci/keychain.sh` makes a temporary keychain): the
+  helper and `ypd-dockwin.node` first (hardened runtime, timestamp, identifiers `app.yourperdock.ypd-dock` and
+  `app.yourperdock.ypd-dockwin`, `build/entitlements.helper.plist` = none), then electron-builder with
+  `build/mac-signed.js` (`signIgnore` keeps the native parts as signed; `build/entitlements.mac.plist`: allow-jit,
+  allow-unsigned-executable-memory, automation.apple-events for osascript; `entitlements.inherit.plist` for Electron's
+  helpers) and notarizes and staples the app before the zip; `.github/ci/notarize-dmg.sh` does the DMG;
+  `.github/ci/macsig.sh` checks team F44TV4P765, runtime, timestamp, the designated requirement, tickets and Gatekeeper.
+  Without `CSC_LINK` the ad-hoc path still runs. A stable designated requirement is what keeps Screen Recording, Input
+  Monitoring and Accessibility across updates (1.5.1 and before were ad-hoc, so 1.5.2 asks once more). The updater reads
+  who signed a staged update (`signerOf`, `signed` in its state) for the card's seal only; it is never a gate.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
 

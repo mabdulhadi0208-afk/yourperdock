@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- YourperDock.app's hardened runtime exceptions (Developer ID build). Only what is used:
+     allow-jit and allow-unsigned-executable-memory: V8 (Electron) compiles JavaScript to machine code at run time.
+     automation.apple-events: the widgets and Trash send Apple Events through osascript (volume, Music, Spotify, Finder,
+     System Events for login items); without it the hardened runtime blocks them before macOS can even ask.
+     No disable-library-validation: the window add-on (ypd-dockwin.node) is signed by the same team. -->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+  </dict>
+</plist>
