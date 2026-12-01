@@ -1,7 +1,7 @@
 {
   "name": "yourperdock",
   "productName": "YourperDock",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "YourperDock: the perfect dock for your Mac, with Lumen's springs and Maison look.",
   "main": "main.js",
   "author": "YourperDock",

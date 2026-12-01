@@ -9,6 +9,9 @@
       top like the lid closing over a desktop that stays put, then rises back clear.
    3e. (1.5) Live interface updates: an emerald line sweeps along the dock and every icon it passes turns over to its
       fresh face, in place, with no restart, the way new screens now arrive between releases.
+   3f. (1.5.1) Your apps, your order: the dock lifts two icons and they trade places on an arc, the way a row moves in
+      Settings, Apps in the dock, then an emerald check pops on the one that landed (kept in the dock), and the hinge
+      line under the dock pulses once: the lid sensor answering.
    4. Three cards: what makes it the perfect dock, and the refresh rate it runs at on this Mac.
    5. The tutorial: hover the dock to magnify it (it is live), drag to arrange, hold or right-click for more, and where
       Settings live. Skip or Escape end it at any point. Transform and opacity only; every loop stops when it settles. */
@@ -127,11 +130,27 @@ const bars = [$('#bt'), $('#bb')];
     line.animate([{ opacity: 0, transform: 'translate3d(0,0,0)' }, { opacity: 1, offset: .12 }, { opacity: 1, offset: .88 }, { opacity: 0, transform: `translate3d(${W}px,0,0)` }], { duration: D, easing: 'cubic-bezier(.45,0,.25,1)' }).onfinish = () => line.remove();
     items.forEach((it) => { const face = it.el.querySelector('i'); if (!face) return; const x = (it.el.offsetLeft + it.el.offsetWidth / 2) / W;
       setTimeout(() => { Y.sound('hover'); face.animate([{ transform: 'perspective(300px) rotateY(0deg)' }, { transform: 'perspective(300px) rotateY(90deg) scale(.94)', opacity: .55, offset: .45 }, { transform: 'perspective(300px) rotateY(0deg)', opacity: 1 }], { duration: 520, easing: sp }); }, Math.max(0, D * x - 120)); }); });
+  // 1.5.1: your apps, your order. Two icons trade places on an arc; at the end the faces swap for real (colours, letters
+  // and names), so the dock rests exactly as it now looks and the live tutorial still magnifies every icon.
+  at(15800, () => { const film = document.querySelector('.film'), fr = film.getBoundingClientRect(), r = dk.getBoundingClientRect();
+    const cap = document.createElement('span'); cap.className = 'cap13'; cap.textContent = 'Your apps, in your order'; film.appendChild(cap);
+    cap.style.transform = `translate3d(${(r.left - fr.left + r.width / 2 - cap.offsetWidth / 2).toFixed(0)}px,${(r.top - fr.top - 64).toFixed(0)}px,0)`;
+    cap.animate([{ opacity: 0 }, { opacity: 1, offset: .12 }, { opacity: 1, offset: .86 }, { opacity: 0 }], { duration: 1700 }).onfinish = () => cap.remove();
+    const A = items[1], B = items[3], fa = A.el.querySelector('i'), fb = B.el.querySelector('i'), dx = B.el.offsetLeft - A.el.offsetLeft, o = { duration: 900, easing: sp };
+    Y.sound('hover'); A.el.style.zIndex = '2';
+    const k = fa.animate([{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(${(dx / 2).toFixed(1)}px,-34px,0) scale(1.12)`, offset: .5 }, { transform: `translate3d(${dx}px,0,0)` }], o);
+    fb.animate([{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(${(-dx / 2).toFixed(1)}px,8px,0) scale(.94)`, offset: .5 }, { transform: `translate3d(${-dx}px,0,0)` }], o);
+    k.onfinish = () => { A.el.style.zIndex = '';
+      const sa = fa.getAttribute('style'), ta = fa.textContent; fa.setAttribute('style', fb.getAttribute('style')); fa.textContent = fb.textContent; fb.setAttribute('style', sa); fb.textContent = ta; [A.name, B.name] = [B.name, A.name];
+      Y.sound('drop'); const ck = document.createElement('b'); ck.className = 'kept151'; ck.innerHTML = Y.ic('check'); B.el.appendChild(ck);
+      ck.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'scale(1)', offset: .3 }, { opacity: 1, transform: 'scale(1)', offset: .8 }, { opacity: 0, transform: 'scale(.9)' }], { duration: 1150, easing: sp }).onfinish = () => ck.remove();
+      const hinge = document.createElement('i'); hinge.className = 'hinge151'; dk.appendChild(hinge);
+      hinge.animate([{ opacity: 0, transform: 'scaleX(.2)' }, { opacity: 1, transform: 'scaleX(1)', offset: .4 }, { opacity: 0, transform: 'scaleX(1.04)' }], { duration: 900, delay: 200, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => hinge.remove(); }; });
   // the cards and the refresh rate
-  at(15800, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
+  at(17600, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: i * 120 })); anim($('#hz'), [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 300 }); });
   // the tutorial
-  at(19400, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
-  at(20000, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
+  at(21200, () => { document.querySelectorAll('.card').forEach((c, i) => anim(c, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-16px)' }], { duration: 420, delay: i * 50, easing: 'cubic-bezier(.4,0,.2,1)' })); anim($('#hz'), [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }); });
+  at(21800, () => { $('#cards').classList.add('hidden'); $('#next').classList.remove('hidden'); $('#dots').classList.remove('hidden'); $('#skip').textContent = 'Skip'; showStep(0); });
 })();
 window.__intro = { get step() { return step; }, showStep, end, items };
 })();

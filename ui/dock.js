@@ -312,7 +312,7 @@ function rowsFor(it) {
   const login = api?.loginItems ? api.loginItems().catch(() => null) : Promise.resolve(null);   // asked as the menu opens, read when Options does
   rows.push(['Options', null, 'chev', 'sub', async () => { const li = await login, rowsSub = [[pinned ? 'Kept in Dock' : 'Keep in Dock', () => pinned ? null : keepApp(it), pinned ? 'check' : 'dock']];
     if (li && li.ok) { const on = li.list.includes(it.path); rowsSub.push(['Open at Login', () => setLogin(it, !on), on ? 'check' : 'power']); }
-    rowsSub.push(['Show in Finder', () => api?.reveal(it.path), 'folder'], ['Dock Settings...', () => api?.openSettings(), 'gear']); return rowsSub; }]);
+    rowsSub.push(['Show in Finder', () => api?.reveal(it.path), 'folder'], ['Choose Apps...', () => api?.openSettings('apps'), 'apps'], ['Dock Settings...', () => api?.openSettings(), 'gear']); return rowsSub; }]);
   if (it.run) { rows.push(['sep']); rows.push(['Quit', () => api?.appQuit({ pid: it.pid, path: it.path }), 'power']); rows.push(['Force Quit', () => api?.appForceQuit(it.pid), 'x', 'dg']); }
   return rows;
 }
@@ -341,7 +341,7 @@ function openDockMenu(e) {
   const set = (p) => api?.setSettings(p);
   renderRows(c, [['h', 'YourperDock'], [S.autohide ? 'Turn Hiding Off' : 'Turn Hiding On', () => set({ autohide: !S.autohide }), 'down'], [S.magnify === false ? 'Turn Magnification On' : 'Turn Magnification Off', () => set({ magnify: S.magnify === false }), 'spark'],
     ['Position on Screen', null, 'chev', 'sub', [['Bottom', () => set({ edge: 'bottom' }), EDGE() === 'bottom' ? 'check' : 'edge'], ['Left', () => set({ edge: 'left' }), EDGE() === 'left' ? 'check' : 'edge'], ['Right', () => set({ edge: 'right' }), EDGE() === 'right' ? 'check' : 'edge']]],
-    ['sep'], ['Dock Settings...', () => api?.openSettings(), 'gear'], ['Quit YourperDock', () => api?.quit(), 'power']]);
+    ['sep'], ['Choose Apps...', () => api?.openSettings('apps'), 'apps'], ['Dock Settings...', () => api?.openSettings(), 'gear'], ['Quit YourperDock', () => api?.quit(), 'power']]);
   c.className = 'on anim'; c.style.left = '0px'; c.style.top = '0px';
   const w = c.offsetWidth, h = c.offsetHeight; let x = e.clientX - w / 2, y = EDGE() === 'bottom' ? e.clientY - h - 14 : e.clientY - h / 2;
   if (EDGE() === 'left') x = e.clientX + 14; if (EDGE() === 'right') x = e.clientX - w - 14;

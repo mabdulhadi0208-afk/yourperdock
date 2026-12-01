@@ -16,6 +16,11 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
   middle-click for a new window, scroll on it to cycle its windows. Up to three recent apps after the running ones.
 - **Drag to arrange.** Live gaps open as you drag; drag off the dock to remove (a poof, and Undo); drop an app from Finder
   to keep it, a file on an app to open it there, or on the Trash to throw it away.
+- **Your apps, your choice (1.5.1).** Settings, Apps and stacks, Apps in the dock lists the apps the dock keeps: drag a
+  row to move it (the others make room on springs), Remove with Undo, or Option and the arrow keys. Add apps opens a sheet
+  of everything in Applications, System Applications and ~/Applications with a search. Reset to my Mac's Dock copies the
+  macOS Dock's apps (`defaults read com.apple.dock persistent-apps`, read only; Finder first). The list lives in
+  YourperDock's own settings; the macOS Dock is never edited. Running apps not on the list still show while they run.
 - **Stacks.** Downloads and any folder, fanned out on a curve or as a grid, springing out of the icon while the rest of the
   dock dims and recedes. Scroll on a stack to browse it. Drag a stack to reorder it or off the dock to remove it. Drop files
   on a stack to move them into its folder (hold Option to copy), with Undo; whatever a drag is over swells and says what
@@ -29,7 +34,9 @@ and Geist, hairlines, and Lumen's jelly springs on everything that moves.
   the lid's tilt, with perspective, frosting and dark glass from the top. It learns the angle you sit at and starts only
   when the lid drops more than 4 degrees below it and keeps falling. Needs macOS 14 and Screen Recording (Settings, Lid,
   Grant Screen Recording); without them the ink fold below plays. Macs without a lid sensor play it as an unfold when
-  the lid opens. The sensor is now matched on any Apple product on the Sensor usage page.
+  the lid opens. The sensor is now matched on any Apple product on the Sensor usage page. Since 1.5.1 the helper also
+  finds it through the I/O Registry when the HID manager will not open, opens it with `IOHIDDeviceOpen`, and when macOS
+  blocks the read it asks for Input Monitoring (Settings, Lid, Allow Input Monitoring) instead of saying Not available.
 - **The floating shelf (1.4).** The dock lifts off the edge onto glass paper with an inner hairline, a soft shadow
   beneath and a baseline; Settings, Look and motion, Shelf: Floating or Classic.
 - **The lid fold (1.2).** Close your MacBook and the screen folds shut along a hinge line: two ink panels sweep in from
@@ -83,6 +90,7 @@ xvfb-run -a npx electron test/flow.js --no-sandbox       # the flow hover clippe
 xvfb-run -a npx electron test/whatsnew.js --no-sandbox   # What's new plays once, the intro's tutorial
 node test/liveui.js                                      # 1.5: live UI manifests (hash, minShell, older n), zip, a fake ui-live release
 xvfb-run -a npx electron test/liveui-e2e.js --no-sandbox # 1.5: download, verify, switch, Use the built-in interface, a broken bundle falls back
+xvfb-run -a npx electron test/apps151.js --no-sandbox    # 1.5.1: Apps in the dock (remove, drag, keys, Add apps, Reset to my Mac's Dock), Allow Input Monitoring
 SHOTS=/some/dir npm run shots                            # screenshots at 2x (test/shots2x.js), light and dark
 SHOTS=/some/dir npm run shots:1x                         # the same at 1x (test/shots.js)
 node scripts/icon.js                                     # the icon (needs Playwright's Chromium and Pillow)

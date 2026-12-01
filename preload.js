@@ -25,5 +25,6 @@ contextBridge.exposeInMainWorld('ypd', {
   pathFor: (f) => { try { return webUtils.getPathForFile(f); } catch { return null; } },
   liveUI: () => inv('liveui:state'), liveUIBuiltIn: (on) => inv('liveui:builtin', !!on),
   lidIdle: () => snd('lid:idle'), lidPreview: () => inv('lid:preview'), lidState: () => inv('lid:state'), lidGrant: () => inv('lid:grant'),
+  lidGrantInput: () => inv('lid:grantinput'), resetToMacDock: () => inv('dock:resetmac'),
   platform: process.platform,
 });

@@ -40,7 +40,7 @@ async function shots(theme) {
   await w.webContents.executeJavaScript(`__settings.go('look')`); await wait(1200); await save(w, 'settings-look', theme); w.destroy();
   // the intro: the title, the assembled dock mid-sweep, the cards, the tutorial
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('intro.html'));
-  await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(3700); await save(w, 'intro-cards', theme);
+  await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(5500); await save(w, 'intro-cards', theme);
   await wait(4400); await save(w, 'intro-tutorial', theme); w.destroy();
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); w.destroy();
   // the update card

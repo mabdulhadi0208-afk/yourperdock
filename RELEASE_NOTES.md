@@ -1,3 +1,13 @@
+## YourperDock 1.5.1: your apps, your dock
+
+- Choose the apps on your dock: Settings, Apps and stacks, Apps in the dock lists every app your dock keeps, in order. Drag a row to move it, press Remove (with Undo), or use Option and the arrow keys
+- Add apps opens a sheet with every app in Applications, System Applications and your own Applications folder, with a search: choose one to keep it on your dock, choose it again to take it off
+- Reset to my Mac's Dock copies the apps in the macOS Dock, Finder first. YourperDock only reads that list; your Mac's Dock itself never changes
+- Right-click the dock for Choose Apps..., and any app for Keep in Dock or Remove from Dock. Apps you open that are not on your list still show up while they run
+- The lid animation on the newest MacBook Pro: when macOS will not let YourperDock read the hinge sensor, Settings now says it needs Input Monitoring and offers Allow Input Monitoring, instead of "Not available on this Mac". Once you allow it, the lid follows within a few seconds
+- YourperDock now looks for the hinge sensor two ways and opens it the way it needs to be opened, and its log says exactly what macOS answered
+- Because YourperDock is not signed with an Apple developer certificate, macOS can forget the Screen Recording and Input Monitoring permissions after an update. If the lid stops following or the glass fold goes, turn YourperDock on again in System Settings, Privacy and Security
+
 ## YourperDock 1.5.0: live interface updates
 
 - Fixes and touches to the dock, Settings, the intro, What's new and the update card can now reach you between releases, the way a website updates: no download to wait for and no restart

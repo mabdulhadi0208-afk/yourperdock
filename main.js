@@ -11,6 +11,7 @@ const Stacks = require('./lib/stacks.js');
 const Native = require('./lib/native.js');
 const { MacDock } = require('./lib/macdock.js');
 const WhatsNew = require('./lib/whatsnew.js');
+const DockApps = require('./lib/dockapps.js');
 const Updater = require('./lib/updater.js');
 const LidMath = require('./ui/lidmath.js');
 const LiveUI = require('./lib/liveui.js');
@@ -86,10 +87,10 @@ function startHelper() {
     else if (ev.ev === 'spaces') { spacesNow = S.spaces ? Native.normSpaces(ev) : { ok: false, list: [] }; broadcastDock('spaces:update', spacesNow); }
     else if (ev.ev === 'spacego') { if (!ev.ok) { log('spaces: could not switch,', ev.why); broadcastDock('spaces:result', { ok: false, why: ev.why || 'failed' }); } }
     else if (ev.ev === 'filedrag') fileDragOver(ev.id == null ? null : ev.id);
-    else if (ev.ev === 'lid') { if (typeof ev.supported === 'boolean') setLidSupport(ev.supported); if (Number.isFinite(ev.angle)) onLidAngle(ev.angle); }
+    else if (ev.ev === 'lid') { if (typeof ev.supported === 'boolean') setLidSupport(ev.supported, ev.why, ev.access); if (Number.isFinite(ev.angle)) onLidAngle(ev.angle); }
     else if (ev.ev === 'lidclose') onLidClose(ev.why);
     else if (ev.ev === 'lidfx') onLidFx(ev);
-    else if (ev.ev === 'lidprobe') log('lid: sensor candidates', JSON.stringify(ev.candidates || []), 'report', ev.report == null ? '-' : ev.report);
+    else if (ev.ev === 'lidprobe') log('lid: sensor candidates', JSON.stringify(ev.candidates || []), 'report', ev.report == null ? '-' : ev.report, ...(ev.manager != null ? ['manager', ev.manager, 'input monitoring', ev.access || '?', 'why', ev.why || '-'] : []));
     else if (ev.ev === 'edge') { const r = docks.get(ev.id); if (r && !r.win.isDestroyed() && !r.shown) try { r.win.webContents.send('dock:edge', true); } catch {} }
     else if (ev.ev === 'lidwake') onLidWake(ev.why);
   } });
@@ -328,6 +329,16 @@ ipcMain.on('dock:haptic', (_e, kind) => haptic(kind));
 ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(true, { forward: true }); } } catch {} });
 ipcMain.handle('dock:pin', (_e, p, index) => { if (!okPath(p)) return S.pinned; const pins = S.pinned.filter(x => x !== p); pins.splice(Number.isInteger(index) ? Math.max(0, Math.min(pins.length, index)) : pins.length, 0, p); patch({ pinned: pins }); return S.pinned; });
 ipcMain.handle('dock:unpin', (_e, p) => { patch({ pinned: S.pinned.filter(x => x !== p) }); return S.pinned; });
+// 1.5.1: choosing the dock's apps. The list is YourperDock's own (S.pinned; Settings adds, removes and reorders it through
+// settings:set). Reset to my Mac's Dock reads Apple's list once (`defaults read`, no permission) and copies it, Finder
+// first; it never writes to the macOS Dock. If that list cannot be read, the standard apps come back instead.
+async function resetToMacDock() {
+  const r = IS_MAC || process.env.YPD_FAKE_MACDOCK != null ? await DockApps.readMacDock(sh) : { ok: false, list: [] };
+  const before = [...S.pinned]; patch({ pinned: r.ok ? r.list : [...Settings.DEFAULTS.pinned] });
+  log('apps: reset to', r.ok ? "the Mac's Dock," : 'the standard apps (the Mac\'s Dock could not be read),', S.pinned.length, 'apps');
+  return { ok: r.ok, pinned: S.pinned, before };
+}
+ipcMain.handle('dock:resetmac', () => resetToMacDock());
 ipcMain.on('open:settings', (_e, sec) => openSettings(sec));
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.on('open:external', (_e, u) => { if (/^https:\/\/(github\.com|getlumen\.info)\//.test(String(u))) shell.openExternal(u); });
@@ -349,8 +360,9 @@ ipcMain.handle('macdock:confirm', async () => {
 ipcMain.handle('dialog:folder', async () => { const r = await dialog.showOpenDialog(settingsWin || undefined, { properties: ['openDirectory'], defaultPath: os.homedir() }); return r.canceled ? null : r.filePaths[0] || null; });
 ipcMain.on('lid:idle', (e) => { if (!lidWin || e.sender !== lidWin.webContents) return; if (lidPreviewing || !LidMath.wantsOverlay(lidAngle)) dropLid(); });
 ipcMain.handle('lid:preview', () => lidPreview());
-ipcMain.handle('lid:state', () => { if (helper && helperProtocol >= 6) helper.send({ cmd: 'lidfx' }); return lidState(); });
+ipcMain.handle('lid:state', () => { if (helper && helperProtocol >= 6) { helper.send({ cmd: 'lidfx' }); if (lidWhy === 'permission') helper.send({ cmd: 'lid', check: true }); } return lidState(); });
 ipcMain.handle('lid:grant', () => lidGrant());
+ipcMain.handle('lid:grantinput', () => lidGrantInput());
 ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls: stats.stalls, spawnsMain: stats.spawnsMain }));
 
 /* ------------------------------------------------------------------ the lid fold (1.2) */
@@ -358,13 +370,30 @@ ipcMain.handle('lag:stats', () => ({ ipc: Object.fromEntries(stats.ipc), stalls:
 // degrees a click-through overlay opens on the built-in display and folds shut with the lid (ui/lid.html); when the lid
 // opens again the fold parts, the page says it is idle, and the window is destroyed: nothing sits on screen at rest.
 let lidSupported = IS_MAC ? null : false, lidAngle = null, lidWin = null, lidPreviewing = false, lidGuardT = null;
-function setLidSupport(v) { v = !!v; if (lidSupported === v) return; lidSupported = v; log('lid: angle sensor', v ? 'found' : 'not available'); broadcast('lid:support', v); if (!v && !lidPreviewing) dropLid(); }
+// 1.5.1: why the sensor is not read (nodevice, read, permission: Input Monitoring is missing) and the Input Monitoring
+// state the helper last reported. With permission Settings offers Allow Input Monitoring instead of "Not available".
+let lidWhy = '', lidAccess = '';
+function setLidSupport(v, why, access) {
+  v = !!v; const w = v ? '' : String(why || ''), acc = typeof access === 'string' ? access : lidAccess;
+  const whyChanged = w !== lidWhy || acc !== lidAccess; lidWhy = w; lidAccess = acc;
+  if (lidSupported === v && !whyChanged) return;
+  const was = lidSupported; lidSupported = v;
+  if (was !== v || whyChanged) log('lid: angle sensor', v ? 'found' : w === 'permission' ? `needs Input Monitoring (${acc || 'not granted'})` : 'not available' + (w ? ' (' + w + ')' : ''));
+  if (was !== v) broadcast('lid:support', v);
+  if (whyChanged) broadcast('lid:fx', lidState());
+  if (!v && !lidPreviewing) dropLid();
+}
+// 1.5.1: ask macOS for Input Monitoring (the helper calls IOHIDRequestAccess and opens the pane), then it looks again
+function lidGrantInput() {
+  if (!helper || helperProtocol < 6) return false;
+  helper.send({ cmd: 'lid', grant: true }); log('lid: asked for Input Monitoring'); return true;
+}
 function syncLid() { if (helper && helperLid) helper.send({ cmd: 'lid', on: !!S.lidAnimation }); if (helper && helperProtocol >= 6) helper.send({ cmd: 'lidfx', on: !!S.lidAnimation }); if (!S.lidAnimation && !lidPreviewing) dropLid(); }
 // 1.4, the glass fold: the helper plays it natively (a snapshot of the screen that seems to stay put while the glass tilts
 // away, frosting and darkening) when it can: macOS 14, the built-in screen, Screen Recording allowed. Otherwise the 1.2 ink
 // fold below plays, and Settings offers Grant Screen Recording. lidFx is what the helper last said.
 let lidFx = { native: false, why: 'helper', sensor: null };
-const lidState = () => ({ supported: lidSupported, native: !!lidFx.native, why: lidFx.why || '', sensor: lidFx.sensor == null ? lidSupported : !!lidFx.sensor });
+const lidState = () => ({ supported: lidSupported, native: !!lidFx.native, why: lidFx.why || '', sensor: lidFx.sensor == null ? lidSupported : !!lidFx.sensor, lidWhy, access: lidAccess });
 function onLidFx(ev) {
   if (typeof ev.native === 'boolean') { const was = lidFx.native; lidFx = { native: ev.native, why: ev.why || '', sensor: typeof ev.sensor === 'boolean' ? ev.sensor : lidFx.sensor };
     if (was !== ev.native || !onLidFx.said) { onLidFx.said = true; log('lid: glass fold', ev.native ? 'ready' : 'not here (' + (ev.why || '?') + '), the ink fold plays instead'); }
@@ -616,4 +645,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { get Live() { return Live; }, refreshLive, reloadDock, haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };
+module.exports = { _test: { get Live() { return Live; }, resetToMacDock, lidGrantInput, get lidWhy() { return lidWhy; }, refreshLive, reloadDock, haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };

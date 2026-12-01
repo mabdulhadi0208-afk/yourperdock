@@ -74,3 +74,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:transparent;-webkit-us
 .glass14{position:absolute;inset:0;z-index:6;pointer-events:none;opacity:0;background:linear-gradient(180deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.55) 45%,rgba(0,0,0,0) 85%)}
 /* 1.5: the live interface sweep in the intro (transform and opacity only) */
 .dk .live15{position:absolute;left:0;top:-8px;bottom:-8px;width:2px;margin-left:-1px;border-radius:2px;background:var(--acc);opacity:0;z-index:4;pointer-events:none}
+/* 1.5.1: your apps, your order. A check pops on the icon that landed, and a hinge line pulses under the dock */
+.dk .kept151{position:absolute;right:-5px;top:-5px;z-index:4;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:#0d0c0a;opacity:0;pointer-events:none;box-shadow:0 0 0 2px #0d0c0a}
+.dk .kept151 svg.i{width:12px;height:12px;stroke-width:2.4}
+.dk .hinge151{position:absolute;left:18px;right:18px;bottom:-10px;height:2px;border-radius:2px;background:var(--acc);opacity:0;pointer-events:none;transform-origin:50% 50%}

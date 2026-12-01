@@ -34,7 +34,10 @@ const api = {
   updater: async (name) => { if (name === 'state') return UPD; acts.push(['updater', name]); return UPD; },
   whatsNew: async () => ({ version: process.env.FAKE_WN_V || '1.1.0', forVersion: process.env.FAKE_WN_V || '1.1.0', items: JSON.parse(process.env.FAKE_WN || 'null') || [{ icon: 'dock', text: 'Desktops on the dock: your Spaces with the one you are on marked, click one to go there' }, { icon: 'stack', text: 'Drop files on a stack to move them into its folder, or hold Option to copy them, with Undo' }, { icon: 'move', text: 'Drag a stack along the dock to reorder it, or drag it off to remove it' }, { icon: 'power', text: 'Open at Login for any app, from its right-click menu, under Options' }] }),
   // 1.4: the lid's state as Settings sees it (FAKE_LIDFX JSON, FAKE_LID true|false)
-  lidState: async () => JSON.parse(process.env.FAKE_LIDFX || '{"native":true,"why":"","sensor":true}'), lidGrant: async () => { acts.push(['lidGrant']); return true; }, lidPreview: async () => { acts.push(['lidPreview']); return true; },
+  lidState: async () => JSON.parse(process.env.FAKE_LIDFX || '{"native":true,"why":"","sensor":true}'), lidGrant: async () => { acts.push(['lidGrant']); return true; }, lidGrantInput: async () => { acts.push(['lidGrantInput']); return true; },
+  // 1.5.1: Reset to my Mac's Dock (FAKE_MACDOCK: a JSON list of the Mac's apps, or "none" when it cannot be read)
+  resetToMacDock: async () => { const before = [...S.pinned], mac = process.env.FAKE_MACDOCK === 'none' ? null : JSON.parse(process.env.FAKE_MACDOCK || 'null') || [paths[1], paths[2], paths[3], paths[9]];
+    S.pinned = mac ? ['/System/Library/CoreServices/Finder.app', ...mac] : paths.slice(0, 8); acts.push(['resetToMacDock']); setTimeout(() => emit('settings:update', S), 0); return { ok: !!mac, pinned: S.pinned, before }; }, lidPreview: async () => { acts.push(['lidPreview']); return true; },
   introData: async () => ({ version: '1.1.0', fps: 120 }), lagStats: async () => ({}), confirmMacDock: async () => true, widgetsNow: async () => {},
   pathFor: (f) => (f && f.name ? '/Users/you/Desktop/' + f.name : null), platform: 'darwin',
   // 1.1

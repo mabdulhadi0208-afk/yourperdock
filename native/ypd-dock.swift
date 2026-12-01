@@ -22,6 +22,8 @@
 //      {"cmd":"dropzones","rects":[{"id":1,"x":0,"y":900,"w":800,"h":180}]}
 //                                                       1.1: where the docks are, for file drags (an empty list stops watching)
 //      {"cmd":"lid","on":true}                          1.2: read the hinge angle (on) or stop reading it (off)
+//      {"cmd":"lid","grant":true}                       1.5.1: ask macOS for Input Monitoring (IOHIDRequestAccess) and open
+//                                                       its pane in System Settings; answers lid (and lidprobe) again
 //      {"cmd":"haptic","kind":"alignment"}              1.3: a Force Touch trackpad tap: alignment, level or generic
 //                                                       (macOS plays it only while a finger is on the trackpad)
 //      {"cmd":"lidfx","on":true}                        1.4: the glass fold on (needs the lid command on too); answers lidfx
@@ -34,13 +36,20 @@
 //      {"ev":"spaces","ok":true,"displays":[{"display":"Main","spaces":[{"id":4,"n":1,"full":false,"current":true}]}],"switch":"number"}
 //      {"ev":"spacego","ok":false,"why":"ax"}       {"ev":"filedrag","id":1}  ({"id":null} when it leaves or ends)
 //      {"ev":"lid","supported":true,"angle":104}    1.2: each new hinge angle ({"supported":false} on a Mac without the sensor)
+//      {"ev":"lid","supported":false,"why":"permission","access":"denied"}
+//                                                       1.5.1: why is nodevice, permission (no sensor could be read and
+//                                                       Input Monitoring is not granted) or read; access is the Input
+//                                                       Monitoring state (granted, denied, unknown)
 //      {"ev":"lidclose","why":"clamshell"}           {"ev":"lidwake","why":"screens"}   the real close, and the wake after it
 //      {"ev":"edge","id":1}                          1.3: the pointer touched the edge of a display whose dock is hidden
 //      {"ev":"lidfx","native":true,"why":"","sensor":true}   1.4: can the glass fold play (why: os, screen, permission)
 //      {"ev":"lidfx","state":"start","mode":"glass"}  1.4: start (mode ink: YourperDock plays the 1.2 fold), cancel, end,
 //                                                       unfold (no sensor, on wake), preview (ok true or false)
-//      {"ev":"lidprobe","candidates":[{"product":33028,"page":32,"usage":138,"report":1,"angle":118,"ok":true}]}
-//                                                       1.4: every sensor-page device looked at, for the log
+//      {"ev":"lidprobe","candidates":[{"product":33028,"page":32,"usage":138,"via":"manager","open":"ok","report":1,"angle":118,"ok":true}],
+//       "manager":"ok","access":"granted","why":""}
+//                                                       1.4: every sensor-page device looked at, for the log. 1.5.1: via
+//                                                       (manager or service), open (IOHIDDeviceOpen: ok or the hex code),
+//                                                       manager (IOHIDManagerOpen: ok or the hex code), access, why
 //
 // Why file drags need the helper: the dock window lets the pointer through to the apps behind it except while the pointer
 // is over the dock, and Electron only learns that from forwarded mouse moves. During a drag from Finder macOS sends no
@@ -48,7 +57,7 @@
 // drags (a global mouse monitor, which needs no permission), and while a drag carrying files is over a dock it says so;
 // YourperDock then lets that dock window catch the pointer, so the drop lands on the icon under it.
 //
-// Idle cost: none. No display links, and no timers except the lid reader while the lid animation is on (1.2, see below); only Accessibility observers, workspace notifications, and (while a
+// Idle cost: none. No display links, and no timers except the lid reader while the lid animation is on (1.2, see below) and, while it is on but Input Monitoring is missing, one look every 10 s (1.5.1); only Accessibility observers, workspace notifications, and (while a
 // dock exists) a mouse monitor that wakes only while a mouse button is held and dragged, plus (1.3, only while a dock is
 // hidden by auto-hide) one that wakes when the mouse moves, to bring the dock back from the edge.
 // "fps" is the main screen's maximumFramesPerSecond, for Settings; nothing here is paced by it.
@@ -61,6 +70,7 @@ import CoreGraphics
 import Foundation
 import IOKit
 import IOKit.hid
+import IOKit.hidsystem    // 1.5.1: IOHIDCheckAccess and IOHIDRequestAccess (Input Monitoring)
 import QuartzCore
 import CoreImage
 import ScreenCaptureKit   // weak-linked (native/build.sh); used only on macOS 14 or later
@@ -528,43 +538,120 @@ func lidRead(_ d: IOHIDDevice, _ id: Int) -> Int? {
 }
 func lidReport(_ d: IOHIDDevice) -> Int? { lidRead(d, lidReportID) }
 func hidInt(_ d: IOHIDDevice, _ k: String) -> Int { (IOHIDDeviceGetProperty(d, k as CFString) as? NSNumber)?.intValue ?? -1 }
+// 1.5.1: the owner's MacBook Pro (M5 Pro, macOS 27.2) failed IOHIDManagerOpen outright, which stopped the 1.4 search
+// before it looked at a single device. Now a failing open is only written down: the devices are taken from the manager
+// either way, and when it has none they are found in the I/O Registry (IOServiceGetMatchingServices on IOHIDDevice,
+// Apple's vendor ID with the Sensor page as primary or device usage page, or product 0x8104) and made with
+// IOHIDDeviceCreate. Each one is opened with IOHIDDeviceOpen (the way the open-source LidAngleSensor tool reads it), and
+// its feature report is tried even when that open fails. If nothing could be read and Input Monitoring is not granted,
+// the answer is "permission": Settings then offers Allow Input Monitoring, and while the lid is wanted the helper looks
+// again every 10 seconds until it reads the angle or the lid animation is turned off.
+let LID_PRODUCT = 0x8104
+var lidMgrOpen = ""             // IOHIDManagerOpen's answer, "ok" or the hex code (for the log and the self test)
+var lidDevOpened = false        // lidDev was opened with IOHIDDeviceOpen (closed again in lidClose)
+var lidWhyNow = ""              // why the last lidOpen found nothing: nodevice or permission ("" when it found the lid)
+var lidWanted = false           // the lid animation is on, even while the sensor cannot be read yet
+var lidRetryT: Timer? = nil
+// an IOReturn for the log (pure, checked by the self test)
+func hexCode(_ r: IOReturn) -> String { r == kIOReturnSuccess ? "ok" : String(format: "0x%08x", UInt32(bitPattern: r)) }
+// Input Monitoring (TCC ListenEvent), which macOS can ask for before a HID device may be opened or read
+func hidAccess() -> String {
+    let a = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
+    if a == kIOHIDAccessTypeGranted { return "granted" }
+    if a == kIOHIDAccessTypeDenied { return "denied" }
+    return "unknown"
+}
+// is this I/O Registry entry worth trying as the lid sensor? (pure, checked by the self test)
+func lidServiceMatch(vendor: Int, product: Int, page: Int, pages: [Int]) -> Bool {
+    guard vendor == LID_VENDOR else { return false }
+    return page == LID_USAGE_PAGE || pages.contains(LID_USAGE_PAGE) || product == LID_PRODUCT
+}
+// why nothing was found (pure, checked by the self test). Permission only when nothing could be read, Input Monitoring
+// is not granted, and there was something to read (a sensor-page device, or a manager that could not even open);
+// a Mac with no such device at all just has no sensor.
+func lidWhy(found: Bool, anyRead: Bool, candidates: Int, managerOK: Bool, access: String) -> String {
+    if found { return "" }
+    if !anyRead && access != "granted" && (candidates > 0 || !managerOK) { return "permission" }
+    return "nodevice"
+}
+func regInt(_ s: io_service_t, _ k: String) -> Int {
+    guard let v = IORegistryEntryCreateCFProperty(s, k as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else { return -1 }
+    return (v as? NSNumber)?.intValue ?? -1
+}
+// the I/O Registry way in, for when the HID manager hands back nothing
+func lidServiceDevices() -> [IOHIDDevice] {
+    var out: [IOHIDDevice] = []
+    guard let dict = IOServiceMatching("IOHIDDevice") else { return out }
+    var iter: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(mach_port_t(0), dict, &iter) == kIOReturnSuccess else { return out }
+    defer { IOObjectRelease(iter) }
+    while out.count < 16 {
+        let svc = IOIteratorNext(iter)
+        if svc == 0 { break }
+        var pages: [Int] = []
+        if let pairs = IORegistryEntryCreateCFProperty(svc, "DeviceUsagePairs" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]] {
+            pages = pairs.compactMap { ($0["DeviceUsagePage"] as? NSNumber)?.intValue }
+        }
+        if lidServiceMatch(vendor: regInt(svc, "VendorID"), product: regInt(svc, "ProductID"), page: regInt(svc, "PrimaryUsagePage"), pages: pages),
+           let d = IOHIDDeviceCreate(kCFAllocatorDefault, svc) { out.append(d) }
+        IOObjectRelease(svc)
+    }
+    return out
+}
 func lidOpen() -> Bool {
     if lidDev != nil { return true }
-    let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
-    let match: [[String: Any]] = [["VendorID": LID_VENDOR, "PrimaryUsagePage": LID_USAGE_PAGE], ["VendorID": LID_VENDOR, "DeviceUsagePage": LID_USAGE_PAGE]]
-    IOHIDManagerSetDeviceMatchingMultiple(m, match as CFArray)
-    guard IOHIDManagerOpen(m, IOOptionBits(0)) == kIOReturnSuccess else { lidCandidates = [["error": "open"]]; return false }
-    guard let set = IOHIDManagerCopyDevices(m) else { lidCandidates = []; IOHIDManagerClose(m, IOOptionBits(0)); return false }
-    var found: [(d: IOHIDDevice, usage: Int, id: Int)] = []
     lidCandidates = []
-    for any in (set as NSSet).allObjects {
-        let d = any as! IOHIDDevice
+    let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
+    let match: [[String: Any]] = [["VendorID": LID_VENDOR, "ProductID": LID_PRODUCT, "PrimaryUsagePage": LID_USAGE_PAGE, "PrimaryUsage": LID_USAGE],
+                                  ["VendorID": LID_VENDOR, "PrimaryUsagePage": LID_USAGE_PAGE], ["VendorID": LID_VENDOR, "DeviceUsagePage": LID_USAGE_PAGE]]
+    IOHIDManagerSetDeviceMatchingMultiple(m, match as CFArray)
+    let mr = IOHIDManagerOpen(m, IOOptionBits(0))
+    lidMgrOpen = hexCode(mr)
+    var devs: [IOHIDDevice] = []
+    if let set = IOHIDManagerCopyDevices(m) { devs = (set as NSSet).allObjects.map { $0 as! IOHIDDevice } }
+    var via = "manager"
+    if devs.isEmpty { devs = lidServiceDevices(); via = "service" }
+    var found: [(d: IOHIDDevice, usage: Int, id: Int, opened: Bool)] = []
+    var anyRead = false
+    for d in devs.prefix(16) {
         let pid = hidInt(d, kIOHIDProductIDKey), page = hidInt(d, kIOHIDPrimaryUsagePageKey), usage = hidInt(d, kIOHIDPrimaryUsageKey)
-        var entry: [String: Any] = ["product": pid, "page": page, "usage": usage]
+        var entry: [String: Any] = ["product": pid, "page": page, "usage": usage, "via": via]
+        let orc = IOHIDDeviceOpen(d, IOOptionBits(0))
+        let opened = orc == kIOReturnSuccess
+        entry["open"] = hexCode(orc)
+        var good = false
         for id in [1, 0, 2] {
             let a = lidRead(d, id)
             if a == nil { continue }
+            anyRead = true
             usleep(30000)
             let b = lidRead(d, id)
             entry["report"] = id; entry["angle"] = a ?? -1
-            if lidPlausible(usage: usage, first: a, second: b) { found.append((d: d, usage: usage, id: id)); entry["ok"] = true }
+            if lidPlausible(usage: usage, first: a, second: b) { found.append((d: d, usage: usage, id: id, opened: opened)); entry["ok"] = true; good = true }
             break
         }
+        if !good && opened { IOHIDDeviceClose(d, IOOptionBits(0)) }
         lidCandidates.append(entry)
-        if lidCandidates.count >= 16 { break }
     }
     // Orientation first, then anything else that read as a steady angle
     if let best = found.first(where: { $0.usage == LID_USAGE }) ?? found.first {
-        lidMgr = m; lidDev = best.d; lidReportID = best.id; return true
+        for f in found where f.d !== best.d && f.opened { IOHIDDeviceClose(f.d, IOOptionBits(0)) }
+        lidMgr = m; lidDev = best.d; lidDevOpened = best.opened; lidReportID = best.id; lidWhyNow = ""
+        return true
     }
     IOHIDManagerClose(m, IOOptionBits(0))
+    lidWhyNow = lidWhy(found: false, anyRead: anyRead, candidates: lidCandidates.count, managerOK: mr == kIOReturnSuccess, access: hidAccess())
     return false
+}
+func lidProbeEvent() -> [String: Any] {
+    ["ev": "lidprobe", "candidates": lidCandidates, "report": lidReportID, "manager": lidMgrOpen, "access": hidAccess(), "why": lidWhyNow]
 }
 
 func lidClose() {
     lidTimer?.invalidate(); lidTimer = nil
+    if let d = lidDev, lidDevOpened { IOHIDDeviceClose(d, IOOptionBits(0)) }
     if let m = lidMgr { IOHIDManagerClose(m, IOOptionBits(0)) }
-    lidMgr = nil; lidDev = nil; lidLast = -1; lidFails = 0; lidReportID = 1
+    lidMgr = nil; lidDev = nil; lidDevOpened = false; lidLast = -1; lidFails = 0; lidReportID = 1
 }
 func lidSchedule(_ s: Double) {
     if let t = lidTimer, abs(t.timeInterval - s) < 0.0001 { return }
@@ -591,20 +678,55 @@ func lidTick() {
     }
     lidSchedule(lidInterval(angle: a, movedAgo: now - lidMovedAt, fps: screenFps()))
 }
+// 1.5.1: while the lid is wanted but Input Monitoring is missing, look again every 10 s (one open and two small reads)
+func lidRetry(_ on: Bool) {
+    if !on { lidRetryT?.invalidate(); lidRetryT = nil; return }
+    if lidRetryT != nil { return }
+    let t = Timer(timeInterval: 10, repeats: true) { _ in
+        guard lidWanted, !lidOn else { lidRetry(false); return }
+        if lidOpen() { lidRetry(false); emit(lidProbeEvent()); lidStart(); return }
+        if lidWhyNow != "permission" { lidRetry(false); emit(lidProbeEvent()); emit(["ev": "lid", "supported": false, "why": lidWhyNow, "access": hidAccess()]) }
+    }
+    t.tolerance = 1
+    RunLoop.main.add(t, forMode: .common)
+    lidRetryT = t
+}
+func lidStart() {
+    lidOn = true; lidSupportedOnce = true; watchClamshell()
+    lidLast = -1; lidTick()
+}
 func lidSet(_ on: Bool) {
     if !on {
         // off: stop reading. Settings still needs to know whether this Mac has the sensor, so look once (open, close).
+        lidWanted = false; lidRetry(false)
         lidOn = false; lidClose()
-        if !lidSupportedOnce { lidSupportedOnce = lidOpen(); lidClose(); emit(["ev": "lidprobe", "candidates": lidCandidates]) }
-        emit(["ev": "lid", "supported": lidSupportedOnce, "on": false]); return
+        if !lidSupportedOnce { lidSupportedOnce = lidOpen(); lidClose(); emit(lidProbeEvent()) }
+        var o: [String: Any] = ["ev": "lid", "supported": lidSupportedOnce, "on": false]
+        if !lidSupportedOnce { o["why"] = lidWhyNow; o["access"] = hidAccess() }
+        emit(o); return
     }
+    lidWanted = true
     if lidOn { lidLast = -1; lidTick(); return }
     let found = lidOpen()
-    emit(["ev": "lidprobe", "candidates": lidCandidates, "report": lidReportID])
-    if found {
-        lidOn = true; lidSupportedOnce = true; watchClamshell()
-        lidLast = -1; lidTick()
-    } else { emit(["ev": "lid", "supported": false, "why": "nodevice"]) }
+    emit(lidProbeEvent())
+    if found { lidRetry(false); lidStart() }
+    else {
+        emit(["ev": "lid", "supported": false, "why": lidWhyNow, "access": hidAccess()])
+        lidRetry(lidWhyNow == "permission")
+    }
+}
+// 1.5.1: {"cmd":"lid","grant":true}: macOS shows its Input Monitoring prompt (or adds YourperDock to the list), and the
+// pane opens so the switch is one click away. A moment later the helper looks again and says what it found.
+func lidGrant() {
+    _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+    if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") { _ = NSWorkspace.shared.open(u) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { lidRecheck() }
+}
+// look again now (Settings came back into focus, or after the grant): start reading if the sensor answers
+func lidRecheck() {
+    if lidOn { return }
+    if lidWanted { lidSet(true); return }
+    lidSupportedOnce = false; lidSet(false)
 }
 
 // The real close: macOS says the clamshell closed (IOPMrootDomain's kIOPMMessageClamshellStateChange, bit 0 of the
@@ -960,6 +1082,17 @@ func selfChecks() -> [String: Bool] {
     c["lidReports"] = lidAngle([0x5A, 0x00], 2, report: 0) == 90 && lidAngle([2, 0x78, 0x00], 3, report: 2) == 120 && lidAngle([0x5A], 1, report: 0) == nil
         && lidPlausible(usage: 0x8A, first: 3, second: 90) && lidPlausible(usage: 0x73, first: 118, second: 117) && !lidPlausible(usage: 0x73, first: 300, second: 300)
         && !lidPlausible(usage: 0x73, first: 100, second: 140) && !lidPlausible(usage: 0x8A, first: nil, second: 90)
+    // 1.5.1: the I/O Registry match, why nothing was found, and how an IOReturn is written in the log
+    c["lidMatch"] = lidServiceMatch(vendor: 0x05AC, product: 0x8104, page: 0x20, pages: []) && lidServiceMatch(vendor: 0x05AC, product: 0x1234, page: 0xFF00, pages: [0x01, 0x20])
+        && lidServiceMatch(vendor: 0x05AC, product: 0x8104, page: 0xFF00, pages: []) && !lidServiceMatch(vendor: 0x046D, product: 0x8104, page: 0x20, pages: [0x20])
+        && !lidServiceMatch(vendor: 0x05AC, product: 0x0342, page: 0x01, pages: [0x01, 0x0C])
+    c["lidWhy"] = lidWhy(found: true, anyRead: false, candidates: 0, managerOK: false, access: "denied") == ""
+        && lidWhy(found: false, anyRead: false, candidates: 2, managerOK: true, access: "unknown") == "permission"
+        && lidWhy(found: false, anyRead: false, candidates: 0, managerOK: false, access: "denied") == "permission"
+        && lidWhy(found: false, anyRead: false, candidates: 0, managerOK: true, access: "unknown") == "nodevice"
+        && lidWhy(found: false, anyRead: false, candidates: 2, managerOK: false, access: "granted") == "nodevice"
+        && lidWhy(found: false, anyRead: true, candidates: 1, managerOK: true, access: "denied") == "nodevice"
+    c["hexCode"] = hexCode(IOReturn(kIOReturnSuccess)) == "ok" && hexCode(IOReturn(bitPattern: 0xE00002E2)) == "0xe00002e2"
     return c
 }
 
@@ -1002,7 +1135,9 @@ func handle(_ line: String) {
         }
         watchDrags(!dropRects.isEmpty)
     case "lid":
-        lidSet((o["on"] as? Bool) ?? false)
+        if (o["grant"] as? Bool) == true { lidGrant() }
+        else if (o["check"] as? Bool) == true { lidRecheck() }
+        else { lidSet((o["on"] as? Bool) ?? false) }
     case "haptic":
         playHaptic((o["kind"] as? String) ?? "")
     case "lidfx":
@@ -1032,7 +1167,7 @@ if CommandLine.arguments.contains("--selftest") {
                                  "count": ((sp["displays"] as? [[String: Any]])?.first?["spaces"] as? [Any])?.count ?? 0, "switch": switchMode()]
     var lid: [String: Any] = ["supported": false]
     if lidOpen() { lid = ["supported": true, "angle": lidDev.flatMap { lidReport($0) } ?? -1, "report": lidReportID] }
-    lid["candidates"] = lidCandidates; lidClose()
+    lid["candidates"] = lidCandidates; lid["manager"] = lidMgrOpen; lid["access"] = hidAccess(); lid["why"] = lidWhyNow; lidClose()
     let nat = fxNative(); lid["glass"] = nat.ok; lid["glassWhy"] = nat.why
     emit(["ok": allOk, "ax": AXIsProcessTrusted(), "fullscreen": frontIsFullscreen(), "protocol": PROTOCOL, "fps": screenFps(), "spaces": spaces, "lid": lid, "checks": checks])
     exit(allOk ? 0 : 1)

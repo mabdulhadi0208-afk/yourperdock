@@ -3,6 +3,8 @@
 // grant); preview answers ok or not; fake:capture flips the permission; fake:lidprobe sends a candidates list.
 // 1.3: {"cmd":"haptic","kind":...} is only recorded (the log is how tests see which taps fired); {"cmd":"edges"} is
 // kept, and {"cmd":"fake:edge","id":N} answers {"ev":"edge","id":N} only while that dock's edge is watched.
+// 1.5.1: YPD_FAKE_LID=permission: the sensor is there but Input Monitoring is not granted, so lid answers supported false,
+// why permission, until {"cmd":"lid","grant":true} (allowed at once, like the user would) or fake:inputok; check looks again.
 // 1.2: the lid. {"cmd":"lid","on":true} answers supported (angle 120) unless YPD_FAKE_LID=none (a Mac without the
 // sensor); tests then push angles with {"cmd":"fake:lid","angle":N} and the real close and wake with fake:lidclose and
 // fake:lidwake. Like the real helper it sends nothing about the lid unless asked, and nothing at all while it is off.
@@ -15,7 +17,7 @@ const fs = require('fs');
 const LOG = process.env.YPD_FAKE_LOG || '/tmp/ypd-fake-helper.log';
 const rec = (o) => { try { fs.appendFileSync(LOG, JSON.stringify(o) + '\n'); } catch {} };
 const emit = (o) => { try { process.stdout.write(JSON.stringify(o) + '\n'); } catch {} };
-let capture = process.env.YPD_FAKE_CAPTURE !== 'none', noWhy = 'permission', fxOn = false, edges = [], guard = [], spacesOn = false, cur = 11, zones = [], lidOn = false, LID = process.env.YPD_FAKE_LID !== 'none';
+let capture = process.env.YPD_FAKE_CAPTURE !== 'none', noWhy = 'permission', fxOn = false, edges = [], guard = [], spacesOn = false, cur = 11, zones = [], lidOn = false, LID = process.env.YPD_FAKE_LID !== 'none' && process.env.YPD_FAKE_LID !== 'permission', NEEDINPUT = process.env.YPD_FAKE_LID === 'permission', lidWant = false;
 const SP = [{ id: 11, full: false }, { id: 12, full: false }, { id: 19, full: true }, { id: 13, full: false }];
 const spaces = () => { if (process.env.YPD_FAKE_SPACES === 'none') return { ev: 'spaces', ok: false, why: 'unreadable' }; let n = 0;
   return { ev: 'spaces', ok: true, switch: 'number', displays: [{ display: 'Main', spaces: SP.map(s => ({ id: s.id, n: s.full ? 0 : ++n, full: s.full, current: s.id === cur })) }] }; };
@@ -37,7 +39,9 @@ process.stdin.on('data', (d) => {
     else if (o.cmd === 'spaces') { if (typeof o.on === 'boolean') spacesOn = o.on; if (spacesOn || o.on === undefined) emit(spaces()); }
     else if (o.cmd === 'spacego') { if (SP.some(s => s.id === o.id)) { cur = o.id; emit({ ev: 'spacego', ok: true, how: 'number' }); if (spacesOn) emit(spaces()); } else emit({ ev: 'spacego', ok: false, why: 'gone' }); }
     else if (o.cmd === 'dropzones') { zones = Array.isArray(o.rects) ? o.rects : []; }
-    else if (o.cmd === 'lid') { lidOn = !!o.on && LID; if (o.on && !LID) emit({ ev: 'lid', supported: false, why: 'nodevice' }); else if (lidOn) emit({ ev: 'lid', supported: true, angle: 120 }); else emit({ ev: 'lid', supported: LID, on: false }); }
+    else if (o.cmd === 'lid' && (o.grant || o.check)) { if (o.grant && NEEDINPUT) { NEEDINPUT = false; LID = true; } lidAnswer(lidWant); }
+    else if (o.cmd === 'lid') { lidWant = !!o.on; lidAnswer(lidWant); }
+    else if (o.cmd === 'fake:inputok') { NEEDINPUT = false; LID = true; lidAnswer(lidWant); }
     else if (o.cmd === 'fake:nolid') { LID = false; lidOn = false; }   // become a Mac without the sensor
     else if (o.cmd === 'fake:lid') { if (lidOn) emit({ ev: 'lid', supported: true, angle: o.angle }); }
     else if (o.cmd === 'fake:lidclose') { if (lidOn) emit({ ev: 'lidclose', why: 'clamshell' }); }
@@ -54,6 +58,12 @@ process.stdin.on('data', (d) => {
     else if (o.cmd === 'fake:filedrag') emit({ ev: 'filedrag', id: o.id == null ? null : o.id });
   }
 });
+function lidAnswer(on) {
+  const why = NEEDINPUT ? 'permission' : 'nodevice', access = NEEDINPUT ? 'denied' : 'granted';
+  if (NEEDINPUT) emit({ ev: 'lidprobe', candidates: [{ product: 0x8104, page: 32, usage: 138, via: 'service', open: '0xe00002e2' }], report: 1, manager: '0xe00002e2', access, why });
+  lidOn = !!on && LID;
+  if (on && !LID) emit({ ev: 'lid', supported: false, why, access }); else if (lidOn) emit({ ev: 'lid', supported: true, angle: 120 }); else emit({ ev: 'lid', supported: LID, on: false, ...(LID ? {} : { why, access }) });
+}
 process.stdin.on('end', () => restore('eof'));
 process.stdin.on('error', () => restore('eof'));
 process.on('SIGTERM', () => restore('signal'));

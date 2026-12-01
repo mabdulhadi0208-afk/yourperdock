@@ -145,6 +145,43 @@ ok(MD.isHidden('1', '1000') && !MD.isHidden('0', '1000') && !MD.isHidden('1', '0
   const z = Native.zoneFor({ edge: 'bottom', winX: 0, winY: 400, pill: { l: 100, t: 500, w: 600, h: 70 }, screen: { x: 0, y: 0, width: 1440, height: 900 } });
   ok(z.x === 100 && z.y === 900 && z.w === 600 && z.h === 0, 'zone math');
 
+  /* 1.5.1: choosing the dock's apps (lib/dockapps.js) */
+  { const DA = require('../lib/dockapps.js');
+    const sample = `(
+    {
+        GUID = 1;
+        "tile-data" = {
+            "file-data" = {
+                "_CFURLString" = "file:///Applications/Safari.app/";
+                "_CFURLStringType" = 15;
+            };
+            "file-label" = Safari;
+        };
+        "tile-type" = "file-tile";
+    },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "file:///System/Applications/Messages.app/"; "_CFURLStringType" = 15; }; }; },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "file:///Applications/Visual%20Studio%20Code.app/"; "_CFURLStringType" = 15; }; }; },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "file:///Users/you/Applications/Caf%C3%A9.app/"; "_CFURLStringType" = 15; }; }; },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "/Applications/Old Style.app"; "_CFURLStringType" = 0; }; }; },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "file:///Users/you/Downloads/"; "_CFURLStringType" = 15; }; }; },
+    { "tile-data" = { "file-data" = { "_CFURLString" = "file:///Applications/Safari.app/"; "_CFURLStringType" = 15; }; }; }
+)`;
+    const got = DA.parsePersistentApps(sample);
+    ok(JSON.stringify(got) === JSON.stringify(['/Applications/Safari.app', '/System/Applications/Messages.app', '/Applications/Visual Studio Code.app', '/Users/you/Applications/Café.app', '/Applications/Old Style.app']),
+      `1.5.1: the Mac's Dock apps are read in order, decoded, folders and repeats skipped (${got.length})`);
+    ok(DA.parsePersistentApps('').length === 0 && DA.parsePersistentApps(null).length === 0 && DA.parsePersistentApps('"_CFURLString" = "file:///bad%E0%A4%A.app/";').length === 0, '1.5.1: nothing, or a broken URL, reads as no apps');
+    const m = DA.mirrorList(got); ok(m[0] === DA.FINDER && m.length === 6 && DA.mirrorList([DA.FINDER, '/Applications/A.app'])[1] === '/Applications/A.app' && DA.mirrorList([]).length === 1, '1.5.1: the mirrored list starts with Finder, once');
+    ok(DA.mirrorList(Array.from({ length: 90 }, (_, i) => `/Applications/A${i}.app`)).length === 60, '1.5.1: at most 60 apps, like the settings');
+    ok(JSON.stringify(DA.moveApp(['a', 'b', 'c', 'd'], 0, 2)) === '["b","c","a","d"]' && JSON.stringify(DA.moveApp(['a', 'b', 'c'], 2, 0)) === '["c","a","b"]' && JSON.stringify(DA.moveApp(['a'], 5, 0)) === '["a"]', '1.5.1: moving an app in the list');
+    ok(JSON.stringify(DA.addApps(['a'], ['b', 'a', 'c', 7])) === '["a","b","c"]', '1.5.1: adding apps skips ones already there');
+    process.env.YPD_FAKE_MACDOCK = sample; const r = await DA.readMacDock(() => Promise.resolve(null)); ok(r.ok && r.list[0] === DA.FINDER && r.list[1] === '/Applications/Safari.app', '1.5.1: readMacDock (fake)');
+    process.env.YPD_FAKE_MACDOCK = ''; ok(!(await DA.readMacDock(() => Promise.resolve(null))).ok, '1.5.1: an unreadable Dock says so'); delete process.env.YPD_FAKE_MACDOCK;
+    const r2 = await DA.readMacDock((c, a) => Promise.resolve(c === 'defaults' && a.join(' ') === 'read com.apple.dock persistent-apps' ? sample : null)); ok(r2.ok && r2.list.length === 6, '1.5.1: readMacDock reads `defaults read com.apple.dock persistent-apps` and writes nothing');
+    const sw = fs.readFileSync(path.join(ROOT, 'native', 'ypd-dock.swift'), 'utf8');
+    ok(/IOHIDCheckAccess\(kIOHIDRequestTypeListenEvent\)/.test(sw) && /IOHIDRequestAccess\(kIOHIDRequestTypeListenEvent\)/.test(sw) && /Privacy_ListenEvent/.test(sw) && /IOServiceGetMatchingServices\(mach_port_t\(0\)/.test(sw) && /IOHIDDeviceOpen\(d, IOOptionBits\(0\)\)/.test(sw) && /c\["lidWhy"\]/.test(sw) && /c\["lidMatch"\]/.test(sw),
+      '1.5.1: the helper asks for Input Monitoring, falls back to the I/O Registry, opens each sensor and self-tests the new parts');
+    ok(!/guard IOHIDManagerOpen/.test(sw), '1.5.1: a failing IOHIDManagerOpen no longer stops the search'); }
+
   /* no emoji and nothing from Surge left behind */
   const files = []; const walk = (dd) => { for (const f of fs.readdirSync(dd, { withFileTypes: true })) { if (['node_modules', '.git', 'dist', 'fonts', 'build', 'assets'].includes(f.name)) continue; const p = path.join(dd, f.name); if (f.isDirectory()) walk(p); else if (/\.(js|html|css|md|json|swift|mm|sh|yml)$/.test(f.name) && f.name !== 'package-lock.json') files.push(p); } };
   walk(ROOT);

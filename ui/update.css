@@ -71,3 +71,14 @@ li b{flex:none;width:18px;height:18px;border-radius:50%;background:var(--m-tint)
 /* 1.4: the dark glass the card clears from as it tilts up (opacity only, removed when done) */
 .card{position:relative}
 .card .glass{position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(180deg,rgba(13,12,10,.75),rgba(13,12,10,.15) 70%,rgba(13,12,10,0))}
+
+/* 1.5.1: the mini shelf lives the update. A tick lands on the tile that arrived after the trade, and during the restart
+   the tiles tuck down on Away (one after another), the middle one turns over on Swap, and all rise again on Back. */
+.mini em{position:absolute;right:-6px;top:-6px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;background:var(--m-acc);color:#fff;opacity:0;box-shadow:0 0 0 2px var(--m-bg2)}
+.mini em svg{width:8px;height:8px;stroke-width:3.2}
+.mini i{transition:transform .55s var(--sp,var(--m-ease)),opacity .4s var(--m-ease)}
+.mini i:nth-child(2){transition-delay:50ms}.mini i:nth-child(3){transition-delay:100ms}.mini i:nth-child(4){transition-delay:150ms}.mini i:nth-child(5){transition-delay:200ms}
+.mini[data-k="1"] i,.mini[data-k="2"] i{transform:translateY(5px) scale(.55);opacity:.18}
+.mini[data-k="2"] i:nth-child(3){opacity:1;animation:turn151 .7s var(--sp,var(--m-ease)) both}
+@keyframes turn151{from{transform:translateY(5px) scale(.55) perspective(60px) rotateY(0)}50%{transform:translateY(2px) scale(.8) perspective(60px) rotateY(90deg)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.mini i{transition:none}.mini[data-k="2"] i:nth-child(3){animation:none}}

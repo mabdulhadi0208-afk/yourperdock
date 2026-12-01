@@ -31,7 +31,7 @@ name exactly YourperDock.
   and the release gate's self test (`YPD_SELFTEST=1`).
 - `preload.js`: the only bridge (`window.ypd`).
 - `lib/`: `settings.js` (defaults, sanitize, export and import), `macdock.js`, `native.js` (helper and add-on),
-  `apps.js` (running apps, icons, badges), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`,
+  `apps.js` (running apps, icons, badges), `dockapps.js` (1.5.1: reading the Mac's Dock list for Reset), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`,
   `liveui.js` and `uiapi.js` (1.5, live UI updates).
 - `ui/`: `dock.html/.css/.js` (the dock), `magnify.js` (springs and magnification, shared with the tests), `lid.*` and `lidmath.js` (1.2, the lid fold),
   `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
@@ -76,6 +76,21 @@ name exactly YourperDock.
   `fake:capture`, `fake:lidprobe`); `test/lid.js` runs with `YPD_FAKE_CAPTURE=none` (the ink fallback).
 - 1.4, the floating shelf: setting `shelfStyle` (floating, default, or classic) puts `floating` or `classic` on the dock's
   body; the "1.4" block at the end of `ui/dock.css` (`#ground` is the one shadow under the shelf). New installs get size 56.
+- 1.5.1, choosing the dock's apps: the list is `settings.pinned` (YourperDock's own; never write to the macOS Dock).
+  Settings, Apps in the dock (`paintPins`, `wirePins`, `openPicker` in `ui/settings.js`): rows with Remove and Undo, drag
+  to reorder (the dragged row follows the pointer, the others spring aside; transform only), Option and arrows, Add apps
+  (a sheet over `apps:installed` with search), Reset to my Mac's Dock (`dock:resetmac` -> `lib/dockapps.js` `readMacDock`,
+  Finder first; `YPD_FAKE_MACDOCK` in tests). The dock's menu has Choose Apps... (`openSettings('apps')`).
+- 1.5.1, the lid sensor and Input Monitoring: `lidOpen` no longer stops when `IOHIDManagerOpen` fails (its code is logged
+  as `manager`); it falls back to `IOServiceGetMatchingServices` on IOHIDDevice (Apple, Sensor page as primary or device
+  usage page, or product 0x8104) with `IOHIDDeviceCreate`, opens each candidate with `IOHIDDeviceOpen` (`open` in each
+  candidate) and reads even if that fails. `hidAccess()` (IOHIDCheckAccess ListenEvent) goes into `lidprobe` and the self
+  test; nothing read + not granted = `{"ev":"lid","supported":false,"why":"permission"}`, then a 10 s retry while the lid
+  is wanted. `{"cmd":"lid","grant":true}` calls IOHIDRequestAccess and opens Privacy_ListenEvent; `{"cmd":"lid","check":true}`
+  looks again (Settings focus). Pure parts checked by `--selftest`: `lidMatch`, `lidWhy`, `hexCode`. Protocol stays 6.
+  `main.js` keeps `lidWhy`/`lidAccess` (in `lidState()`); Settings shows `#lidinputrow` (Allow Input Monitoring), never
+  Not available, when why is permission. The app is ad-hoc signed, so macOS may drop Screen Recording and Input
+  Monitoring after an update (the release notes say so). `test/apps151.js` covers both (fake helper `YPD_FAKE_LID=permission`).
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
 

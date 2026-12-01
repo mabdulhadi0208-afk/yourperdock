@@ -49,11 +49,14 @@ async function shots(theme) {
   // Settings
   w = win(860, 640, theme === 'dark' ? '#0d0c0a' : '#f6f3ed'); await w.loadFile(UI('settings.html')); await wait(1500); await save(w, 'settings-dock', theme);
   await w.webContents.executeJavaScript(`__settings.go('look')`); await wait(1200); await save(w, 'settings-look', theme);
-  await w.webContents.executeJavaScript(`__settings.go('widgets')`); await wait(1200); await save(w, 'settings-widgets', theme); w.destroy();
+  await w.webContents.executeJavaScript(`__settings.go('widgets')`); await wait(1200); await save(w, 'settings-widgets', theme);
+  // 1.5.1: Apps in the dock, and the Add apps sheet
+  await w.webContents.executeJavaScript(`__settings.go('apps')`); await wait(1200); await save(w, 'settings-apps', theme);
+  await w.webContents.executeJavaScript(`__settings.openPicker()`); await wait(1300); await save(w, 'settings-addapps', theme); w.destroy();
   // the intro: the title, the assembled dock mid-sweep, the cards, the tutorial
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('intro.html'));
   await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(3550); await save(w, 'intro-drop', theme);
-  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(2200); await save(w, 'intro-cards', theme); await wait(3900); await save(w, 'intro-tutorial', theme); w.destroy();
+  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(3500); await save(w, 'intro-apps151', theme); await wait(2400); await save(w, 'intro-cards', theme); await wait(3900); await save(w, 'intro-tutorial', theme); w.destroy();
   process.env.FAKE_WN = JSON.stringify(require('../lib/whatsnew.js').WHATS_NEW.items); process.env.FAKE_WN_V = require('../package.json').version;
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(1400); await save(w, 'whatsnew-glass14', theme); w.destroy();
   // the update card

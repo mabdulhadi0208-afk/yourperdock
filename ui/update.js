@@ -1,4 +1,8 @@
-/* 1.5: up to date, the card also says when a newer interface came in on its own since this release (live UI updates),
+/* 1.5.1: the little shelf in the rail lives the update with you. When an update is ready (or you arrive on the new
+   version) two of its tiles trade places on an arc, the move you now make in Settings, Apps in the dock, and an emerald
+   tick lands on the one that arrived. During the restart the shelf follows the three beats: on Away its tiles tuck down
+   one after another, on Swap the middle one turns over to its new face, and on Back they rise into place again.
+   1.5: up to date, the card also says when a newer interface came in on its own since this release (live UI updates),
    and its line rises in on its own beat. It says nothing extra when the built-in interface runs.
    1.4: the card tilts up into place like a lid opening, clearing from dark glass.
    1.3: under the version, a small shelf swells in one wave as the card arrives (the dock's own magnification, played once),
@@ -13,7 +17,7 @@
 const $ = s => document.querySelector(s), api = window.ypd, Y = window.YPD, M = window.Mag;
 { const r = M.simulate(M.SPRINGS.pop, 0, 1, 120, 2000), end = (r.settleMs || 900) / 1000, pts = []; for (let i = 0; i <= 32; i++) { const t = end * i / 32, p = r.path.find(q => q[0] >= t) || r.path[r.path.length - 1]; pts.push(i === 32 ? 1 : p[1]); } document.documentElement.style.setProperty('--sp', `linear(${pts.map(x => +x.toFixed(4)).join(', ')})`); }
 const fmt = b => (b / 1048576).toFixed(1) + ' MB', secs = s => s >= 60 ? Math.round(s / 60) + ' min' : Math.max(1, s) + ' s';
-$('#x').innerHTML = Y.ic('x'); $('#ei').innerHTML = Y.ic('alert'); $('#chk').innerHTML = Y.ic('check'); $('#verified').innerHTML = Y.ic('shield') + 'Verified';
+$('#x').innerHTML = Y.ic('x'); $('#ei').innerHTML = Y.ic('alert'); $('#chk').innerHTML = Y.ic('check'); $('#mtick').innerHTML = Y.ic('check'); $('#verified').innerHTML = Y.ic('shield') + 'Verified';
 document.querySelectorAll('.st i').forEach(d => d.innerHTML = Y.ic('check'));
 // 1.2: the card unfolds from a hinge line as it arrives, like the lid fold opening, and folds shut on the last beat of a restart
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -26,12 +30,21 @@ if (!RM) { const tiles = [...document.querySelectorAll('#mini i')], ease = getCo
   tiles.forEach((t, i) => { const k = 1 + 0.6 * Math.max(0, 1 - Math.abs(i - 2) / 2.2); t.animate([{ transform: 'none' }, { transform: `translateY(${(-(k - 1) * 6).toFixed(1)}px) scale(${k.toFixed(3)})`, offset: .45 }, { transform: 'none' }], { duration: 900, delay: 520 + i * 70, easing: 'cubic-bezier(.3,0,.2,1)' }); void ease; });
   $('#mini b').animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.8)', offset: .4 }, { opacity: 1, transform: 'none' }], { duration: 1100, delay: 900, fill: 'forwards' }); }
 else $('#mini b').style.opacity = '1';
+// 1.5.1: two tiles of the mini shelf trade places on an arc, then a tick lands on the one that arrived (once per state)
+function trade() {
+  if (RM) return; const t = [...document.querySelectorAll('#mini i')], a = t[1], b = t[3]; if (!a || !b) return;
+  const dx = b.offsetLeft - a.offsetLeft, ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out';
+  a.animate([{ transform: 'none' }, { transform: `translate3d(${dx / 2}px,-9px,0) scale(1.25)`, offset: .5 }, { transform: `translate3d(${dx}px,0,0)` }], { duration: 760, easing: ease });
+  b.animate([{ transform: 'none' }, { transform: `translate3d(${-dx / 2}px,3px,0) scale(.85)`, offset: .5 }, { transform: `translate3d(${-dx}px,0,0)` }], { duration: 760, easing: ease });
+  const k = $('#mtick'); k.animate([{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.15)', offset: .45 }, { opacity: 1, transform: 'none' }], { duration: 700, delay: 640, easing: ease, fill: 'forwards' });
+}
 let folded = null;
 function foldShut() { if (RM || folded) return; folded = $('#card').animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.04)', opacity: 1, offset: .8 }, { transform: 'scaleY(.04)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }); }
 function unfold() { if (folded) { folded.cancel(); folded = null; } }
 let U = {}, restartT = [], goT = 0, LIVE = { live: false, n: 0 };
 function paint(u) {
   if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
+  if (u && (u.status === 'ready' || u.status === 'updated') && u.status !== U.status) setTimeout(trade, U.status ? 120 : 1500);
   if (u && u.status === 'ready' && U.status && U.status !== 'ready' && !RM) $('#card').animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.012)', offset: .35 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.3,0,.2,1)' });
   U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
   const recon = st === 'downloading' && !!U.reconnecting, dlErr = st === 'error' && U.errorKind === 'download';
@@ -56,7 +69,7 @@ function paint(u) {
   document.querySelectorAll('.st').forEach(s => { const i = +s.dataset.s; s.classList.toggle('done', at != null && (i < at || (st === 'installing' && i < 2))); s.classList.toggle('now', at != null && i === at && st !== 'ready'); s.classList.toggle('halt', dlErr && i === 0); });
   $('#s3').textContent = st === 'installing' ? 'Restarting' : 'Restart';
   restartT.forEach(clearTimeout); restartT = [];
-  const beat = (k) => { $('#rsf').style.setProperty('--r', k / 3); document.querySelectorAll('.rsl').forEach(x => x.classList.toggle('on', +x.dataset.k <= k)); };
+  const beat = (k) => { $('#rsf').style.setProperty('--r', k / 3); $('#mini').dataset.k = st === 'installing' ? String(k) : ''; document.querySelectorAll('.rsl').forEach(x => x.classList.toggle('on', +x.dataset.k <= k)); };
   $('#rs').classList.toggle('show', st === 'installing'); if (st !== 'installing') beat(0);
   if (st === 'installing') { const say = (t, ms, k) => restartT.push(setTimeout(() => { if (U.status === 'installing') { $('#sub').textContent = t; beat(k); $('#sub').animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 400 }); } }, ms)); say('Putting the dock away for a second.', 700, 1); say(`Swapping in ${L}.`, 1500, 2); say('Opening YourperDock again.', 2400, 3); restartT.push(setTimeout(() => { if (U.status === 'installing') foldShut(); }, 2900)); } else unfold();
   $('#dl').classList.toggle('show', st === 'downloading'); $('#pc').textContent = p;
