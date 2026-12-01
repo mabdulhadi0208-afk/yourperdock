@@ -19,6 +19,8 @@ const pct = (d, p) => { if (!d.length) return 0; const s = [...d].sort((a, b) =>
 setTimeout(() => { log('TIMEOUT'); app.exit(1); }, 360000);
 app.on('window-all-closed', () => {});
 const results = {};
+// GitHub's Linux runners sometimes fail a capture with UnknownVizError while the compositor is busy: try again
+async function capture(w) { for (let i = 0; ; i++) { try { return await w.webContents.capturePage(); } catch (e) { if (i >= 4 || !/Viz/i.test(String(e && e.message || e))) throw e; await wait(400); } } }
 async function run(theme, edge) {
   nativeTheme.themeSource = theme;
   process.env.FAKE_SETTINGS = JSON.stringify({ edge });
@@ -28,7 +30,7 @@ async function run(theme, edge) {
   const errs = []; w.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 3) errs.push(msg); });
   await w.loadFile(path.join(__dirname, '..', 'ui', 'dock.html')); await wait(1500);
   const js = c => w.webContents.executeJavaScript(c);
-  const tag = `${theme} ${edge}`, shot = async (n) => fs.writeFileSync(path.join(OUT, `${n}-${theme}${edge === 'bottom' ? '' : '-' + edge}.png`), (await w.webContents.capturePage()).toPNG());
+  const tag = `${theme} ${edge}`, shot = async (n) => fs.writeFileSync(path.join(OUT, `${n}-${theme}${edge === 'bottom' ? '' : '-' + edge}.png`), (await capture(w)).toPNG());
   const n = await js(`document.querySelectorAll('#row .slot').length`); ok(n >= 12, `${tag}: the dock shows apps, stacks, Trash and widgets (${n} items)`);
   await shot('dock-rest');
   const pos = await js(`__ypd.measure(); __ypd.items.filter(i=>i.kind==='app').map(i=>{const r=i.el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,i.el.offsetWidth,i.el.offsetHeight]})`);
