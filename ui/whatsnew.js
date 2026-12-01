@@ -1,4 +1,6 @@
-/* 1.5.2: after the glass fold, the small dock is sealed: an emerald seal with a shield stamps onto it, one ring leaves
+/* 1.5.3: the version carries its patch digit, which turns over after the number lands; then the small dock swells in
+   one quick, even wave and settles, with a caption: lighter on every frame.
+   1.5.2: after the glass fold, the small dock is sealed: an emerald seal with a shield stamps onto it, one ring leaves
    it, every tile turns over as an update lands under the seal, and a caption says the permissions stay granted.
    1.4: under the version a small dock plays the release once: it swells in a wave, then the glass fold: it tilts back
    about its bottom edge and darkens from the top, then clears.
@@ -20,6 +22,7 @@
   (async () => {
     const d = await api?.whatsNew() || { version: '1.0.0', items: [] };
     $('#vn').textContent = String(d.version).split('.').slice(0, 2).join('.');
+    { const pp = String(d.version).split('.')[2]; if (pp && pp !== '0') { $('#vp').textContent = '.' + pp; if (!reduce) $('#vp').animate([{ opacity: 0, transform: 'perspective(200px) rotateX(-90deg)' }, { opacity: 1, transform: 'none' }], { duration: 800, delay: 1300, easing: sp, fill: 'backwards' }); } }
     $('#list').innerHTML = d.items.map(i => `<li>${Y.ic(i.icon)}<span>${Y.esc(i.text)}</span></li>`).join('');
     const D = reduce ? 0 : 1;
     [$('#bt'), $('#bb')].forEach(b => anim(b, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(.12)' }], { duration: 1000 * D, easing: 'cubic-bezier(.7,0,.2,1)' }));
@@ -47,6 +50,13 @@
       s.animate([{ opacity: 0, transform: 'scale(1.9)' }, { opacity: 1, transform: 'scale(.94)', offset: .3 }, { opacity: 1, transform: 'none', offset: .4 }, { opacity: 1, transform: 'none', offset: .85 }, { opacity: 0, transform: 'scale(.92)' }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)', fill: 'both' }).onfinish = () => s.remove();
       setTimeout(() => { Y.sound('drop'); ripple(s); }, 640);
       tiles.forEach((t, i) => t.animate([{ transform: 'perspective(260px) rotateY(0deg)' }, { transform: 'perspective(260px) rotateY(90deg) scale(.94)', opacity: .55, offset: .45 }, { transform: 'perspective(260px) rotateY(0deg)', opacity: 1 }], { duration: 460, delay: 1000 + i * 60, easing: 'cubic-bezier(.3,0,.2,1)' })); }, 6000);
+  })();
+  // 1.5.3: lighter on every frame: one quick, even wave across the small dock, then stillness
+  (() => { if (reduce) return; const wdk = $('#wdk'), tiles = [...wdk.querySelectorAll('i')], film = $('#film');
+    setTimeout(() => { const c = document.createElement('span'); c.className = 'cap13'; c.textContent = 'Lighter on every frame'; film.appendChild(c);
+      const r = wdk.getBoundingClientRect(), f = film.getBoundingClientRect(); c.style.transform = `translate3d(${(r.left - f.left).toFixed(0)}px,${(r.top - f.top - 36).toFixed(0)}px,0)`;
+      c.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: 2000 }).onfinish = () => c.remove();
+      tiles.forEach((t, i) => t.animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.32)', offset: .5 }, { transform: 'none' }], { duration: 560, delay: 200 + i * 70, easing: 'cubic-bezier(.3,0,.2,1)' })); }, 8900);
   })();
   window.__wn = { end };
 })();

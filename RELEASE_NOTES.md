@@ -1,3 +1,16 @@
+## YourperDock 1.5.3: lighter, and the bugs are gone
+
+- Smoother magnification: each frame now restyles one layer per icon instead of everything inside each icon, about a third of the work it was, so the swell keeps up easily at 120 Hz
+- When your pointer leaves the dock onto another display, the dock now settles, drops its label and hides as it should, instead of staying magnified with the name up
+- The dock always fits your screen: with many apps the icons shrink until the whole dock is on screen, like Apple's Dock, and grow back to your size when there is room
+- File drops onto the dock work again after you switch apps while it is hidden (the dock told the helper it was below the screen)
+- The battery and volume widgets fill in at start-up every time, and the widgets no longer repaint every 5 seconds when nothing changed
+- A scroll on a stack opens it once, instead of opening it over and over while the folder is read; the fan also springs smoothly when you scroll it or close it
+- Pictures in stacks no longer travel to the dock as megabytes of text, so a Downloads stack full of photos opens quicker and uses far less memory
+- Settings, Apps in the dock: pressing Remove on two apps quickly removes both (the first used to come back)
+- The dock keeps taking clicks after keyboard focus ends while your pointer is on it, and Hide YourperDock stops watching the screen edge while it is hidden
+- The update card turns over the last digit of the version when a fix release like this one arrives, and the intro and What's new show the lighter frames
+
 ## YourperDock 1.5.2: signed, sealed, and it remembers
 
 - YourperDock is now signed with its Apple Developer ID and notarized by Apple, so macOS opens it without a warning and knows every update comes from the same developer

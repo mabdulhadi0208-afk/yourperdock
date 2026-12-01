@@ -88,10 +88,28 @@ function build(force) {
   for (const o of old.values()) o.el?.remove();
   // reorder the DOM only where it differs
   let ref = row.firstChild; for (const el of frag) { if (el !== ref) row.insertBefore(el, ref); else ref = ref.nextSibling; }
-  ITEMS = next; built = true; G = null;
-  for (const it of ITEMS) it.el.style.cssText = '';
+  ITEMS = next; built = true; G = null; fit();
+  for (const it of ITEMS) { it.el.style.transform = ''; it.ic = it.kind === 'app' || it.kind === 'stack' || it.kind === 'trash' ? it.el.querySelector(':scope > .ic') : null; it.tx = it.ts = ''; if (it.ic) it.ic.style.transform = ''; }
   requestAnimationFrame(() => { measure(); report(); kick(); });
 }
+
+/* ---------------------------------------------------------------- 1.5.3: the dock always fits its screen
+   With many apps (or a small screen) the row used to run past both ends of the window, centred, so the first and last
+   icons were cut off and could not be reached. Like Apple's Dock, the icons now shrink until the dock fits (never under
+   20 px, gaps with them), and grow back to the size you chose when there is room again. Runs when the items change, never in a frame. */
+let SZ = 48;
+function fit() {
+  const want = S.size || 48, row = $('#row'); if (!row) return;
+  // room for the magnified ends too: the row grows to both sides by about (peak - 1) x 1.55 icons under the pointer
+  const peak = S.magnify === false ? 1 : (S.magnification || 1.7), avail = (VERT() ? innerHeight : innerWidth) - 24 - want * (peak - 1) * 1.55, len = () => (VERT() ? row.offsetHeight : row.offsetWidth);
+  setSize(want, want); if (len() <= avail || want <= 20) return;
+  let lo = 20, hi = want - 1;   // the largest size that fits, found in a few layouts (only when it does not fit as chosen)
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); setSize(mid, want); if (len() <= avail) lo = mid; else hi = mid - 1; }
+  setSize(lo, want);
+}
+// the gaps shrink with the icons (the body's own --gap, so the shelf styles keep theirs at full size)
+function setSize(sz, want) { SZ = sz; const r = document.documentElement.style, b = document.body.style, gap = sz < want ? Math.max(3, Math.round(8 * sz / want)) + 'px' : '';
+  if (r.getPropertyValue('--size') !== sz + 'px') r.setProperty('--size', sz + 'px'); if (b.getPropertyValue('--gap') !== gap) { if (gap) b.setProperty('--gap', gap); else b.removeProperty('--gap'); } }
 
 /* ---------------------------------------------------------------- geometry: read once, never in a frame */
 let G = null;
@@ -107,10 +125,15 @@ function measure() {
     if (!it.sp) it.sp = { v: 1, vel: 0 }; if (!it.g) it.g = { v: 0, vel: 0, t: 0 };
     items.push(it);
   }
-  G = { rect: dockR, row: rr, v, size: S.size || 48, items };
+  G = { rect: dockR, row: rr, v, size: SZ, items };
   return G;
 }
-function report() { const r = $('#shelf').getBoundingClientRect(); api?.rect({ l: r.left, t: r.top, w: r.width, h: r.height }); }
+// 1.5.3: the shelf's place at rest, from layout (offsets ignore transforms). It used to be read with getBoundingClientRect,
+// which counts the auto-hide slide, the recede and the magnification stretch: an app switch while the dock was tucked away
+// rebuilt it and sent the helper a pill below the screen, so file drags over the dock and keep-clear missed it.
+let lastRect = '';
+function restRect() { const sh = $('#shelf'), d = $('#dock'); return { l: d.offsetLeft + sh.offsetLeft, t: d.offsetTop + sh.offsetTop, w: sh.offsetWidth, h: sh.offsetHeight }; }
+function report() { const r = restRect(), k = [r.l, r.t, r.w, r.h].join(); if (k === lastRect) return; lastRect = k; api?.rect(r); }
 
 /* ---------------------------------------------------------------- the frame loop */
 let raf = 0, lastTs = 0, ptr = null, ptrCross = null, kIdx = -1;
@@ -129,7 +152,7 @@ function frame(ts) {
   if (hMoved || rMoved) { writeDock(); moving = true; }
   if (hideT === 1 && hideSp.v === 1 && !hideSp.vel && !hidSaid) { hidSaid = true; onHidden(); }
   if (G) {
-    const peak = S.magnify === false || drag || openPop ? 1 : (S.magnification || 1.7), reach = (S.size || 48) * 3.1;
+    const peak = S.magnify === false || drag || openPop ? 1 : (S.magnification || 1.7), reach = SZ * 3.1;
     const p = drag ? null : (kIdx >= 0 && ITEMS[kIdx] ? ITEMS[kIdx].cx : ptr);
     for (const it of G.items) {
       let tS = it.mag ? M.targetScale(p == null ? null : p - it.cx, peak, reach) : 1;
@@ -141,11 +164,15 @@ function frame(ts) {
       if (it.hop) { const h = it.hop; if (M.step(h.sp, 0, dt, M.SPRINGS.pop)) moving = true; else if (h.left > 0 && !it.run) { h.left--; h.sp.vel = -h.kick; moving = true; } else { it.hop = null; it.el.querySelector('.lift').style.transform = ''; }
         if (it.hop) it.el.querySelector('.lift').style.transform = VERT() ? `translate3d(${(EDGE() === 'left' ? -1 : 1) * h.sp.v}px,0,0)` : `translate3d(0,${h.sp.v}px,0)`; }
     }
-    const L = M.layout(G.items);
+    const L = M.layout(G.items), vert = G.v, lift = !vert;
     for (let i = 0; i < G.items.length; i++) {
       const it = G.items[i]; let x = L.off[i] + it.g.v; if (drag && drag.it === it) x = drag.x;
-      const s = it.s, css = (Math.abs(x) < .01 && s === 1) ? '' : `--x:${x.toFixed(2)};--s:${s.toFixed(4)}`;
-      if (it.css !== css) { it.css = css; it.el.style.cssText = css; }
+      // 1.5.3: transforms written straight onto the slot and its picture. Custom properties (--x, --s) are inherited, so
+      // every write made Chromium restyle the whole slot subtree (2 to 3 ms a frame); a transform restyles one element.
+      const tx = Math.abs(x) < .01 ? '' : vert ? `translate3d(0,${x.toFixed(2)}px,0)` : `translate3d(${x.toFixed(2)}px,0,0)`;
+      if (it.tx !== tx) { it.tx = tx; it.el.style.transform = tx; }
+      if (it.ic) { const s = it.s, ts = s === 1 ? '' : lift ? `translate3d(0,${((1 - s) * 5).toFixed(2)}px,0) scale(${s.toFixed(4)})` : `scale(${s.toFixed(4)})`;
+        if (it.ts !== ts) { it.ts = ts; it.ic.style.transform = ts; } }
       it.off = x;
     }
     const k = 1 + L.E / Math.max(1, (VERT() ? G.row.height : G.row.width));
@@ -155,11 +182,11 @@ function frame(ts) {
   // the label rises on a spring over the item it names
   if (stepSp(tipSp, tipT, dt, M.SPRINGS.jelly, motionOff) || tipT) { moving = moving || tipSp.vel !== 0 || tipSp.v !== tipT; placeTip(dt, motionOff); if (tipX.vel || tipX.v !== tipX.t) moving = true; }
   if (workOn) window.__ypdWork.push(performance.now() - t0);
-  const fm = fanMoving();
+  const fm = fanMoving(dt);
   if (moving || fm) raf = requestAnimationFrame(frame); else lastTs = 0;
 }
 function stepSp(sp, t, dt, cfg, off) { if (sp.v === t && !sp.vel) return false; if (off) { sp.v = t; sp.vel = 0; return true; } return M.step(sp, t, dt, cfg) || true; }
-function crossHidePx() { return (G ? G.items[0]?.thick || 60 : 80) + 40 + (S.size || 48) * 0.3; }
+function crossHidePx() { return (G ? G.items[0]?.thick || 60 : 80) + 40 + SZ * 0.3; }
 function writeDock() {
   const d = $('#dock'), h = hideSp.v * crossHidePx(), r = recSp.v, e = EDGE();
   const tr = e === 'left' ? `translate3d(${-h}px,0,0)` : e === 'right' ? `translate3d(${h}px,0,0)` : `translate3d(0,${h}px,0)`;
@@ -179,7 +206,7 @@ let tipW = 60, tipH = 24;
 // 1.3: the label is ONE layer that glides from icon to icon on a spring along the dock (never re-created, never jumps)
 function placeTip(dt, off) {
   const t = $('#tip'), it = tipItem || t._last; if (!it || !G) { t.style.opacity = '0'; return; }
-  t._last = it; const s = it.s || 1, size = S.size || 48, e = EDGE(), rise = (1 - tipSp.v) * 10;
+  t._last = it; const s = it.s || 1, size = SZ, e = EDGE(), rise = (1 - tipSp.v) * 10;
   const along = it.cx + (it.off || 0);
   tipX.t = along; if (!tipX.on || tipSp.v < .05 || off) { tipX.v = along; tipX.vel = 0; tipX.on = true; } else M.step(tipX, along, dt || 0, M.SPRINGS.glide);
   let x, y;
@@ -198,7 +225,7 @@ function inZone(e) {
   if (!G) return false;
   const v = G.v, a = v ? e.clientY : e.clientX, c = v ? e.clientX : e.clientY, first = G.items[0], last = G.items[G.items.length - 1];
   if (!first) return false;
-  const lo = first.cx - first.w, hi = last.cx + last.w, size = S.size || 48, peak = S.magnification || 1.7;
+  const lo = first.cx - first.w, hi = last.cx + last.w, size = SZ, peak = S.magnification || 1.7;
   const span = size * peak + 30, ed = EDGE();
   const crossOk = ed === 'bottom' ? c > innerHeight - span - 30 : ed === 'left' ? c < span + 30 : c > innerWidth - span - 30;
   return a > lo - G.items.length * 2 && a < hi + 20 && crossOk;
@@ -220,7 +247,11 @@ addEventListener('mousemove', e => {
   if (holdT && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { clearTimeout(holdT); holdT = 0; }
   if (down && !drag && down.it && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) startDrag(e);
 }, { passive: true });
-addEventListener('mouseleave', () => { if (drag) return; ptr = null; setTip(null); kick(); if (!ctxOpen && !openPop) setOver(false); autoHideCheck(false); });
+// 1.5.3: Chromium sends mouseleave to the document (never to window), so the old window listener never ran: a pointer that
+// left the window from the dock (onto another display, or fast past the top) left the dock magnified, its label up, and
+// auto-hide waiting for good.
+function pointerLeft() { if (drag) return; ptr = null; setTip(null); kick(); if (!ctxOpen && !openPop) setOver(false); autoHideCheck(false); }
+document.addEventListener('mouseleave', pointerLeft);
 addEventListener('resize', () => { G = null; lastKey = ''; build(true); });
 
 /* ---------------------------------------------------------------- auto-hide: a calm slide away, a rise with a gentle overshoot */
@@ -291,12 +322,12 @@ function activate(it) {
 }
 function launchFx(it) {
   const img = it.el.querySelector('img'); if (S.motion !== 'off' && img && G) {
-    const g = document.createElement('div'); g.className = 'ghost launch'; const size = (S.size || 48) * (it.s || 1), r = it.el.querySelector('.ic').getBoundingClientRect();
+    const g = document.createElement('div'); g.className = 'ghost launch'; const size = SZ * (it.s || 1), r = it.el.querySelector('.ic').getBoundingClientRect();
     g.style.cssText = `width:${r.width}px;height:${r.height}px;background-image:url("${img.src}");--g0:translate3d(${r.left}px,${r.top}px,0)`; g.dataset.size = size;
     document.body.appendChild(g); setTimeout(() => g.remove(), 700);
   }
   // 1.3: a soft bounce, two at most, the second smaller; calm, never a loop
-  const k = (S.size || 48) * 0.3; it.hop = { sp: { v: 0, vel: -k * 9 }, left: 1, kick: k * 5.5 }; it.el.classList.add('waking'); setTimeout(() => it.el.classList.remove('waking'), 1400); kick();
+  const k = SZ * 0.3; it.hop = { sp: { v: 0, vel: -k * 9 }, left: 1, kick: k * 5.5 }; it.el.classList.add('waking'); setTimeout(() => it.el.classList.remove('waking'), 1400); kick();
 }
 
 /* ---------------------------------------------------------------- right-click and press-and-hold menus */
@@ -350,7 +381,7 @@ function openDockMenu(e) {
 function closeCtx() { if (!ctxOpen) return; ctxOpen = false; ctxIt = null; const c = $('#ctx'); c.className = ''; c.innerHTML = ''; }
 function placeNear(el, it, gap) {
   el.style.left = '0px'; el.style.top = '0px';
-  const w = el.offsetWidth, h = el.offsetHeight, size = S.size || 48, s = it.s || 1, e = EDGE(); let x, y;
+  const w = el.offsetWidth, h = el.offsetHeight, size = SZ, s = it.s || 1, e = EDGE(); let x, y;
   if (e === 'bottom') { x = it.cx + (it.off || 0) - w / 2; y = it.base + size - size * s - h - gap; }
   else if (e === 'left') { x = it.base + size * s + gap; y = it.cx + (it.off || 0) - h / 2; }
   else { x = it.base + size - size * s - w - gap; y = it.cx + (it.off || 0) - h / 2; }
@@ -412,7 +443,7 @@ function startDrag(e) {
 function dragMove(e) {
   const a = G.v ? e.clientY : e.clientX, c = G.v ? e.clientX : e.clientY, it = drag.it;
   drag.x = drag.base + (a - drag.x0); drag.a = a;
-  const ed = EDGE(), size = S.size || 48, edgeC = ed === 'bottom' ? innerHeight - c : ed === 'left' ? c : innerWidth - c;
+  const ed = EDGE(), size = SZ, edgeC = ed === 'bottom' ? innerHeight - c : ed === 'left' ? c : innerWidth - c;
   const off = edgeC > (it.thick || size) + size * 1.6 + 30;
   if (off !== drag.off) { drag.off = off; it.el.classList.toggle('off', off); if (off) Y.sound('hover'); haptic('generic'); }
   // where it would land among its own kind: an app among the kept apps, a stack among the stacks (1.1)
@@ -489,7 +520,7 @@ addEventListener('dragover', e => { if (![...(e.dataTransfer?.types || [])].incl
 });
 function openGap(gi) {
   if (gi === dropGap) return; dropGap = gi; if (!G) return;
-  const apps = G.items.filter(x => x.kind === 'app' && x.pinned), w = (S.size || 48) + 6, at = gi >= 0 ? G.items.indexOf(apps[gi] || apps[apps.length - 1]) + (apps[gi] ? 0 : 1) : -1;
+  const apps = G.items.filter(x => x.kind === 'app' && x.pinned), w = SZ + 6, at = gi >= 0 ? G.items.indexOf(apps[gi] || apps[apps.length - 1]) + (apps[gi] ? 0 : 1) : -1;
   G.items.forEach((x, i) => { x.g.t = at < 0 ? 0 : (i < at ? -w / 2 : w / 2); }); kick();
 }
 addEventListener('dragleave', e => { if (e.relatedTarget) return; if (dragIn) haptic('generic'); dropEnd(); });
@@ -507,7 +538,7 @@ addEventListener('drop', async e => {
 
 function stackDropped(it, r) {
   if (!r || !r.ok) { Y.sound('close'); toast(r && r.error === 'perm' ? `macOS did not let YourperDock put files in ${it.name}.` : r && r.skipped && !r.failed ? `Already in ${it.name}.` : `Could not ${r && r.copy ? 'copy' : 'move'} that into ${it.name}.`, 'OK', null); return; }
-  Y.sound('drop'); const k = (S.size || 48) * 0.2; it.hop = { sp: { v: 0, vel: k * 9 }, left: 0, kick: 0 }; kick();   // the stack takes the files in with a small dip
+  Y.sound('drop'); const k = SZ * 0.2; it.hop = { sp: { v: 0, vel: k * 9 }, left: 0, kick: 0 }; kick();   // the stack takes the files in with a small dip
   stackCache.delete(it.path); paintStack(it);
   toast(`${r.copy ? 'Copied' : 'Moved'} ${r.n} item${r.n === 1 ? '' : 's'} to ${it.name}`, 'Undo', async () => { await api?.stackUndo(); Y.sound('poof'); });
 }
@@ -556,11 +587,17 @@ function paintStack(it) {
 const fileIcons = new Map();
 // 1.2.2: a file with no icon (macOS never asks for one any more) gets a calm paper tile with its extension
 function fileTile(el, p) { if (!el) return; const m = String(p).match(/\.([a-z0-9]{1,5})$/i); el.dataset.ext = m ? m[1].toUpperCase() : (/\/[^./]+$/.test(String(p)) ? 'DIR' : 'FILE'); el.classList.add('ftile'); }
-function fileIcon(p) { if (fileIcons.has(p)) return fileIcons.get(p); const j = api ? api.fileIcon(p) : Promise.resolve(null); fileIcons.set(p, j); return j; }
+function fileIcon(p) { if (fileIcons.has(p)) return fileIcons.get(p); const j = api ? api.fileIcon(p) : Promise.resolve(null); fileIcons.set(p, j); if (fileIcons.size > 300) fileIcons.delete(fileIcons.keys().next().value); return j; }   // 1.5.3: bounded
 function toggleStack(it) { if (openPop && openPop.it === it) closePop(); else openStack(it); }
+// 1.5.3: one opening at a time. A trackpad scroll on a stack sends dozens of wheel events while the folder is read, and
+// each one used to start its own opening: the fan rebuilt, sprang and clicked over and over.
+let opening = null;
 async function openStack(it) {
-  closeCtx(); setTip(null);
-  const d = await loadStack(it) || stackCache.get(it.path) || { items: [], name: it.name, path: it.path };
+  if (!it || opening === it) return;
+  closeCtx(); setTip(null); opening = it;
+  let d; try { d = await loadStack(it); } finally { opening = null; }
+  d = d || stackCache.get(it.path) || { items: [], name: it.name, path: it.path };
+  if (hidden || drag) return;
   paintStack(it);
   const view = (S.stacks[it.i] || {}).view || 'fan';
   closePop(true);
@@ -587,14 +624,14 @@ function renderFan() {
 }
 function fanScroll(d) { if (!openPop || openPop.kind !== 'fan') return; const now = performance.now(); if (now - (openPop.sc || 0) < 160) return; openPop.sc = now; const n = openPop.d.items.length;
   const next = Math.max(0, Math.min(Math.max(0, n - FAN_N), fanStart + (d > 0 ? 3 : -3))); if (next !== fanStart) { fanStart = next; renderFan(); Y.sound('hover'); } }
-function fanMoving() {
+// 1.5.3: the fan's springs step on the frame's own time. They used to keep their own clock, which went stale while the
+// fan rested, so the first frame after a scroll or a close jumped 100 ms at once.
+function fanMoving(fdt) {
   if (!openPop || openPop.kind !== 'fan' || !G) return false;
-  const it = openPop.it, size = S.size || 48, e = EDGE(), now = performance.now(); let moving = false;
-  const dt = 1 / 120; // positions come from springs advanced with the frame's time (see frame), staggered 28 ms apart
-  const ft = openPop.ft || now; const fdt = Math.max(0, Math.min(.1, (now - ft) / 1000)); openPop.ft = now;
+  const it = openPop.it, size = SZ, e = EDGE(), now = performance.now(); let moving = false;
   for (const f of fanEls) {
     const active = now - openPop.t0 > f.i * 28, t = openPop.closing ? 0 : active ? 1 : 0;
-    if (f.sp.v !== t || f.sp.vel) { if (M.step(f.sp, t, fdt || dt, M.SPRINGS.pop)) moving = true; }
+    if (f.sp.v !== t || f.sp.vel) { if (M.step(f.sp, t, fdt, M.SPRINGS.pop)) moving = true; }
     const p = f.sp.v, k = f.i, out = 60 + k * 50, bend = k * k * 1.5 * (e === 'right' ? -1 : 1);
     let x, y;
     const cx = it.cx + (it.off || 0);
@@ -668,10 +705,10 @@ function popIn(el) { const ease = getComputedStyle(document.documentElement).get
 /* ---------------------------------------------------------------- settings and data from the main process */
 function applySettings(s) {
   const was = S; S = s || {}; Y.setSounds(S.sounds !== false);
-  const root = document.documentElement; root.style.setProperty('--size', (S.size || 48) + 'px');
+  
   document.body.className = 'e-' + EDGE() + (S.motion === 'off' ? ' still' : '') + (S.shelfStyle === 'classic' ? ' classic' : ' floating');
   if (was.shelfStyle !== S.shelfStyle) G = null;
-  if (was.edge !== S.edge || was.size !== S.size) { G = null; for (const it of ITEMS) { it.css = null; } $('#shelf').style.transform = ''; if (G) G.shelfCss = null; }
+  if (was.edge !== S.edge || was.size !== S.size) { G = null; $('#shelf').style.transform = ''; }
   build(true); applyAuto(); clockStart();
 }
 async function refreshTrash() { const n = await api?.trashCount(); trashN = n > 0 ? n : 0; const t = ITEMS.find(i => i.kind === 'trash'); if (t) fillSlot(t); }

@@ -214,12 +214,15 @@ function paintPins(force) {
   box.querySelectorAll('.pin').forEach(r => iconInto(r.querySelector('.ico'), list[+r.dataset.i]));
   box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => removePin(+b.dataset.rm));
 }
+// 1.5.3: removes by path from the list as it is when the row has gone, not from a copy taken at the click: two Removes
+// pressed within the row's 220 ms exit used to write two stale lists, and the second brought the first app back
 async function removePin(i) {
-  const before = [...(S.pinned || [])], p = before[i]; if (p == null) return;
+  const p = (S.pinned || [])[i]; if (p == null) return;
   const row = $(`#pins .pin[data-i="${i}"]`);
-  if (row && S.motion !== 'off') { row.style.pointerEvents = 'none'; await row.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translate3d(18px,0,0) scale(.97)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }).finished.catch(() => {}); }
-  Y.sound('poof'); await set('pinned', before.filter((_, j) => j !== i));
-  toast(`Removed ${appName(p)}`, 'Undo', () => set('pinned', before));
+  if (row) row.style.pointerEvents = 'none';
+  if (row && S.motion !== 'off') await row.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translate3d(18px,0,0) scale(.97)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }).finished.catch(() => {});
+  Y.sound('poof'); await set('pinned', (S.pinned || []).filter(x => x !== p));
+  toast(`Removed ${appName(p)}`, 'Undo', () => { const l = (S.pinned || []).filter(x => x !== p); l.splice(Math.min(i, l.length), 0, p); set('pinned', l); });
 }
 async function movePin(from, to, focus) {
   const l = S.pinned || []; if (to < 0 || to >= l.length || from === to) return;

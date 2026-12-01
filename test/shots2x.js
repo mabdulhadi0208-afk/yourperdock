@@ -11,6 +11,8 @@ const OUT = process.env.SHOTS || '/tmp/ypd-shots'; fs.mkdirSync(OUT, { recursive
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const UI = f => path.join(__dirname, '..', 'ui', f);
 setTimeout(() => { console.log('TIMEOUT'); app.exit(1); }, 300000);
+// 1.5.3: a step that throws ends the run with a FAIL line at once, instead of waiting five minutes for the timeout
+process.on('unhandledRejection', (e) => { console.log('FAIL shots: ' + (e && e.message || e)); app.exit(1); });
 app.on('window-all-closed', () => {});
 let n = 0;
 const save = async (w, name, theme) => { fs.writeFileSync(path.join(OUT, `${name}-${theme}.png`), (await w.webContents.capturePage()).toPNG()); n++; console.log('PASS shot ' + name + '-' + theme); };
@@ -21,6 +23,7 @@ async function shots(theme) {
   // the dock
   process.env.FAKE_SETTINGS = JSON.stringify({ spaces: true });
   let w = win(1400, 620, DESK[theme]); await w.loadFile(UI('dock.html')); await wait(1600); process.env.FAKE_SETTINGS = '';
+  { const b = w.getContentBounds(); if (b.width < 1400 || b.height < 620) throw new Error(`the screen is too small for 2x shots (${b.width} x ${b.height}); run it through npm run shots, or xvfb-run -s "-screen 0 3200x2000x24"`); }
   const js = c => w.webContents.executeJavaScript(c);
   await save(w, 'dock-rest', theme);
   const pos = await js(`__ypd.measure(); __ypd.items.filter(i=>i.kind==='app').map(i=>{const r=i.el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})`);
@@ -32,9 +35,9 @@ async function shots(theme) {
   w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(pos[1][0]), y }); await wait(200);
   w.webContents.sendInputEvent({ type: 'mouseDown', x: Math.round(pos[1][0]), y, button: 'right', clickCount: 1 }); w.webContents.sendInputEvent({ type: 'mouseUp', x: Math.round(pos[1][0]), y, button: 'right', clickCount: 1 });
   w.webContents.sendInputEvent({ type: 'contextMenu', x: Math.round(pos[1][0]), y }); await wait(800);
-  await js(`[...document.querySelectorAll('#ctx > .it')].find(n=>n.textContent==='Options').dispatchEvent(new MouseEvent('mouseenter'))`); await wait(600);
+  await js(`[...document.querySelectorAll('#ctx > .it')].find(n=>n.textContent==='Options').dispatchEvent(new MouseEvent('mouseenter'))`).catch(() => { throw new Error('the right-click menu did not open'); }); await wait(600);
   await save(w, 'menu', theme);
-  await js(`[...document.querySelectorAll('#ctx > .it')].find(n=>n.textContent==='Options').dispatchEvent(new MouseEvent('mouseleave'))`);
+  await js(`[...document.querySelectorAll('#ctx > .it')].find(n=>n.textContent==='Options')?.dispatchEvent(new MouseEvent('mouseleave'))`);
   w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); w.webContents.sendInputEvent({ type: 'mouseMove', x: 700, y: 60 }); await wait(700);
   // a file drag from Finder over the Downloads stack, then with Option held
   const drag = (alt) => js(`(()=>{const el=document.querySelector('.slot.stack .ic'); const r=el.getBoundingClientRect(); const dt=new DataTransfer(); dt.items.add(new File(['x'],'Report.pdf'));
@@ -56,17 +59,17 @@ async function shots(theme) {
   // the intro: the title, the assembled dock mid-sweep, the cards, the tutorial
   w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('intro.html'));
   await wait(2600); await save(w, 'intro-title', theme); await wait(3000); await save(w, 'intro-dock', theme); await wait(3550); await save(w, 'intro-drop', theme);
-  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(3500); await save(w, 'intro-apps151', theme); await wait(2700); await save(w, 'intro-signed152', theme); await wait(3000); await save(w, 'intro-cards', theme); await wait(3900); await save(w, 'intro-tutorial', theme); w.destroy();
+  await wait(2350); await save(w, 'intro-hide13', theme); await wait(1500); await save(w, 'intro-glass14', theme); await wait(3500); await save(w, 'intro-apps151', theme); await wait(2700); await save(w, 'intro-signed152', theme); await wait(2900); await save(w, 'intro-lite153', theme); await wait(3000); await save(w, 'intro-cards', theme); await wait(3700); await save(w, 'intro-tutorial', theme); w.destroy();
   process.env.FAKE_WN = JSON.stringify(require('../lib/whatsnew.js').WHATS_NEW.items); process.env.FAKE_WN_V = require('../package.json').version;
-  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(1400); await save(w, 'whatsnew-glass14', theme); await wait(2300); await save(w, 'whatsnew-signed152', theme); w.destroy();
+  w = win(980, 620, '#00000000', { transparent: true }); await w.loadFile(UI('whatsnew.html')); await wait(3200); await save(w, 'whatsnew', theme); await wait(1400); await save(w, 'whatsnew-glass14', theme); await wait(2300); await save(w, 'whatsnew-signed152', theme); await wait(2800); await save(w, 'whatsnew-lite153', theme); w.destroy();
   // the update card
-  for (const [name, st] of [['update-available', { status: 'available', current: '1.3.0', latest: 'v1.4.0', size: 104857600, whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }],
-    ['update-downloading', { status: 'downloading', current: '1.3.0', latest: 'v1.4.0', size: 104857600, bytes: 64487424, speed: 9.2 * 1048576, eta: 4, attempt: 1 }],
-    ['update-ready', { status: 'ready', current: '1.3.0', latest: 'v1.4.0', signed: 'developer-id', whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }]]) {
+  for (const [name, st] of [['update-available', { status: 'available', current: '1.5.2', latest: 'v1.5.3', size: 104857600, whatsNew: ['The glass fold: your desktop stays as the lid closes', 'A floating shelf with bigger icons', 'The lid sensor is found on more MacBooks'] }],
+    ['update-downloading', { status: 'downloading', current: '1.5.2', latest: 'v1.5.3', size: 104857600, bytes: 64487424, speed: 9.2 * 1048576, eta: 4, attempt: 1 }],
+    ['update-ready', { status: 'ready', current: '1.5.2', latest: 'v1.5.3', signed: 'developer-id', whatsNew: ['Lighter on every frame: magnification restyles one layer per icon', 'The dock settles and hides when your pointer leaves for another display', 'It always fits your screen, with any number of apps'] }]]) {
     process.env.FAKE_UPDATER = JSON.stringify(st); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(1200); await save(w, name, theme); w.destroy();
   }
   // the restart track, mid-swap
-  process.env.FAKE_UPDATER = JSON.stringify({ status: 'installing', current: '1.3.0', latest: 'v1.4.0' }); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(2300); await save(w, 'update-restarting', theme); w.destroy();
+  process.env.FAKE_UPDATER = JSON.stringify({ status: 'installing', current: '1.5.2', latest: 'v1.5.3' }); w = win(660, 420, DESK[theme]); await w.loadFile(UI('update.html')); await wait(2300); await save(w, 'update-restarting', theme); w.destroy();
   process.env.FAKE_UPDATER = '';
 }
 app.whenReady().then(async () => { for (const t of ['light', 'dark']) await shots(t); console.log(`${n} shots in ${OUT}`); app.exit(0); });

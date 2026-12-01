@@ -126,7 +126,9 @@ function makeDock(d) {
   win.setIgnoreMouseEvents(true, { forward: true });
   loadUI(win, 'dock.html', { query: { display: String(d.id) } });
   const rec = { win, display: d, shown: true, pill: null, quiet: false };
-  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; if (!rec.quiet && !hiddenByUser) win.showInactive(); if (!liveStarted) { liveStarted = true; Live && Live.start(8000); } if (!safeMode) Native.makeDock(win, true); refreshApps('load'); sendDropZones(); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; if (!rec.quiet && !hiddenByUser) win.showInactive(); if (!liveStarted) { liveStarted = true; Live && Live.start(8000); } if (!safeMode) Native.makeDock(win, true); refreshApps('load'); sendDropZones(); if (S.spaces) win.webContents.send('spaces:update', spacesNow);
+    // 1.5.3: the page can say it is shown before this showInactive makes the window visible; the widgets must start anyway
+    lastWidgetsKey = ''; updateTicks(); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
   win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
   docks.set(d.id, rec);
@@ -136,13 +138,13 @@ function placeDocks() {
   const want = targetDisplays(), ids = new Set(want.map(d => d.id));
   for (const [id, r] of docks) if (!ids.has(id)) { try { r.win.destroy(); } catch {} docks.delete(id); }
   for (const d of want) { const r = docks.get(d.id); if (!r) makeDock(d); else { r.display = d; const b = boundsFor(d); if (JSON.stringify(r.win.getBounds()) !== JSON.stringify(b)) r.win.setBounds(b, false); } }
-  sendZones(true); sendDropZones();
+  sendZones(true); sendDropZones(); sendEdges();
 }
 function broadcastDock(ch, p) { for (const r of docks.values()) if (!r.win.isDestroyed()) try { r.win.webContents.send(ch, p); } catch {} }
 const dockFor = (e) => { for (const r of docks.values()) if (!r.win.isDestroyed() && r.win.webContents === e.sender) return r; return null; };
 const anyShown = () => [...docks.values()].some(r => r.shown && r.win.isVisible());
 let hiddenByUser = false;
-function toggleDock() { hiddenByUser = !hiddenByUser; for (const r of docks.values()) { if (hiddenByUser) r.win.hide(); else r.win.showInactive(); } sendZones(true); sendDropZones(); updateTicks(); }
+function toggleDock() { hiddenByUser = !hiddenByUser; for (const r of docks.values()) { if (hiddenByUser) r.win.hide(); else r.win.showInactive(); } sendZones(true); sendDropZones(); sendEdges(); updateTicks(); }
 let lastZone = '';
 function sendZones(force) {
   if (!helper) return; const r = docks.get(screen.getPrimaryDisplay().id) || [...docks.values()][0]; if (!r || r.win.isDestroyed()) return;
@@ -210,10 +212,10 @@ async function setLoginItem(p, on) {
 }
 
 /* ------------------------------------------------------------------ running apps, badges and recents, pushed to the docks */
-let lastAppsKey = '', badgeAt = 0, badgesNow = {};
+let lastAppsKey = '', badgeAt = 0, badgesNow = {}, runningNow = null;
 async function refreshApps(why) {
   if (!docks.size) return;
-  const list = await Apps.running().catch(() => []);
+  const list = runningNow = await Apps.running().catch(() => []);
   if (Date.now() - badgeAt > 20000 && anyShown()) { badgeAt = Date.now(); badgesNow = await Apps.badges(list.map(a => a.pid)).catch(() => ({})); }
   const front = list.find(a => a.front);
   if (front && !S.pinned.includes(front.path) && !S.recentApps.includes(front.path)) { S.recentApps = [front.path, ...S.recentApps].slice(0, 3); save(); }
@@ -224,16 +226,19 @@ async function refreshApps(why) {
 }
 
 /* ------------------------------------------------------------------ widgets: asked for only while a dock is on screen */
-let tickT = null, lastBatt = 0, lastVol = 0, volNow = null, battNow = null, mediaNow = null;
+let tickT = null, lastBatt = 0, lastVol = 0, volNow = null, battNow = null, mediaNow = null, lastWidgetsKey = '';
 function osa(script) { return sh('osascript', ['-e', script], { timeout: 2500 }); }
 async function widgetTick(force) {
   if (!anyShown() || hiddenByUser) return;
   const w = S.widgets, t = Date.now(), data = {};
   if (w.battery && IS_MAC && (force || t - lastBatt > 60000)) { lastBatt = t; const o = await sh('pmset', ['-g', 'batt']); if (o) { const m = /(\d+)%;\s*([^;]+);\s*([^\s;]*)/.exec(o); if (m) battNow = { level: +m[1], state: m[2].trim(), remaining: /\d+:\d+/.test(m[3]) ? m[3] : null, source: /AC Power/.test(o) ? 'Power adapter' : 'Battery' }; } }
   if (w.volume && IS_MAC && (force || t - lastVol > 30000)) { lastVol = t; const v = await osa('output volume of (get volume settings)'); volNow = v == null || v === 'missing value' ? null : +v; }
-  if (w.media && IS_MAC) { const run = await Apps.running(); mediaNow = null; for (const name of ['Spotify', 'Music']) if (run.some(a => a.name === name)) { const info = await osa(`tell application "${name}" to if player state is playing then return (name of current track) & "|" & (artist of current track) & "|playing" else return (name of current track) & "|" & (artist of current track) & "|paused"`); if (info) { const [n, a, st] = info.split('|'); mediaNow = { app: name, name: n, artist: a, playing: st === 'playing' }; break; } } }
+  if (w.media && IS_MAC) { const run = helper && runningNow ? runningNow : await Apps.running();   // 1.5.3: the list the helper's app events keep fresh, not a new lsappinfo every 5 s
+    mediaNow = null; for (const name of ['Spotify', 'Music']) if (run.some(a => a.name === name)) { const info = await osa(`tell application "${name}" to if player state is playing then return (name of current track) & "|" & (artist of current track) & "|playing" else return (name of current track) & "|" & (artist of current track) & "|paused"`); if (info) { const [n, a, st] = info.split('|'); mediaNow = { app: name, name: n, artist: a, playing: st === 'playing' }; break; } } }
   if (TEST && process.env.YPD_FAKE_WIDGETS) Object.assign(data, JSON.parse(process.env.YPD_FAKE_WIDGETS));
   else Object.assign(data, { battery: battNow, volume: volNow, media: mediaNow });
+  // 1.5.3: only when something changed (or a dock asks): the same numbers every 5 s made every dock repaint its widgets
+  const key = JSON.stringify(data); if (!force && key === lastWidgetsKey) return; lastWidgetsKey = key;
   broadcastDock('widgets:data', data);
 }
 function updateTicks() {
@@ -268,7 +273,10 @@ ipcMain.handle('apps:icon', (_e, p) => (okPath(p) ? Apps.icon(p, path.join(app.g
 const THUMB_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 async function imageThumb(p) {
   const type = THUMB_EXT[path.extname(String(p)).toLowerCase()]; if (!type) return null;
-  try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 4 * 1024 * 1024) return null; return `data:${type};base64,${(await fs.promises.readFile(p)).toString('base64')}`; } catch { return null; }
+  // 1.5.3: a file URL, not the picture itself as base64 (up to 5 MB a file through IPC, encoded on the main thread and
+  // kept for good by the dock). The dock page is a file: page and its CSP allows file: images, so Chromium decodes it
+  // off the main thread, at the size it is drawn, and drops it when it is no longer shown.
+  try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 64 * 1024 * 1024) return null; return require('url').pathToFileURL(p).href.replace(/["'()\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()); } catch { return null; }
 }
 // 1.2.2: never on macOS. app.getFileIcon asks AppKit for the icon from Chromium's thread pool, and on macOS 27 that
 // trips a hard crash a second after launch (the Downloads stack asks for its icons at once). The dock draws its own file
@@ -326,7 +334,7 @@ function haptic(kind) {
   helper.send({ cmd: 'haptic', kind }); return true;
 }
 ipcMain.on('dock:haptic', (_e, kind) => haptic(kind));
-ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(true, { forward: true }); } } catch {} });
+ipcMain.on('dock:focus', (e, on) => { const r = dockFor(e) || [...docks.values()][0]; if (!r) return; try { if (on) { r.win.setFocusable(true); r.win.setIgnoreMouseEvents(false); r.win.focus(); } else { r.win.setFocusable(false); r.win.setIgnoreMouseEvents(!r.over && !r.fileDrag, { forward: true }); } } catch {} });   // 1.5.3: a dock still under the pointer keeps catching it
 ipcMain.handle('dock:pin', (_e, p, index) => { if (!okPath(p)) return S.pinned; const pins = S.pinned.filter(x => x !== p); pins.splice(Number.isInteger(index) ? Math.max(0, Math.min(pins.length, index)) : pins.length, 0, p); patch({ pinned: pins }); return S.pinned; });
 ipcMain.handle('dock:unpin', (_e, p) => { patch({ pinned: S.pinned.filter(x => x !== p) }); return S.pinned; });
 // 1.5.1: choosing the dock's apps. The list is YourperDock's own (S.pinned; Settings adds, removes and reorders it through
@@ -645,4 +653,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { get Live() { return Live; }, resetToMacDock, lidGrantInput, get lidWhy() { return lidWhy; }, refreshLive, reloadDock, haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };
+module.exports = { _test: { toggleDock, imageThumb, get hiddenByUser() { return hiddenByUser; }, get Live() { return Live; }, resetToMacDock, lidGrantInput, get lidWhy() { return lidWhy; }, refreshLive, reloadDock, haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };

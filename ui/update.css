@@ -15,6 +15,8 @@ body{padding:10px 14px 30px}
 .chk svg{width:13px;height:13px;stroke-width:2.6}
 .card.ready .chk,.card.installing .chk,.card.updated .chk{transform:scale(1)}
 .vv{font:400 34px/1 var(--m-serif);letter-spacing:-.02em}
+/* 1.5.3: the patch digit, small and emerald beside the version; it turns over when a fix release arrives */
+.vv small{display:inline-block;margin-left:1px;font:400 19px/1 var(--m-serif);color:var(--m-acc-ink);transform-origin:50% 100%}
 .ver{display:flex;align-items:center;gap:4px;font:600 10.5px/1 var(--m-font);color:var(--m-acc-ink);visibility:hidden}.ver svg{width:12px;height:12px}
 /* 1.5.2: a signed update stamps a seal: one emerald ring leaves the icon, and the chip under the version says
    Apple notarized (transform and opacity only, once) */

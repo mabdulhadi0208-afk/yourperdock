@@ -27,7 +27,7 @@ const api = {
   appsRunning: async () => [], appsInstalled: async () => names.map((n, i) => ({ path: paths[i], name: n })),
   appIcon: async p => { const i = paths.indexOf(p); return i < 0 ? null : svgIcon(i); },
   fileIcon: async p => fileSvg(files.findIndex(f => p.endsWith(f)) + 0),
-  stack: async p => ({ path: p, name: p.split('/').pop(), total: files.length, items: files.map((f, i) => ({ name: f, path: p + '/' + f, t: 1e12 - i, kind: 'file' })) }),
+  stack: async p => (process.env.FAKE_STACK_MS && await new Promise(r => setTimeout(r, +process.env.FAKE_STACK_MS)), { path: p, name: p.split('/').pop(), total: files.length, items: files.map((f, i) => ({ name: f, path: p + '/' + f, t: 1e12 - i, kind: 'file' })) }),
   trashCount: async () => 3, trashEmpty: async () => { acts.push(['trashEmpty']); return true; }, trashFiles: async (f) => f.length,
   pin: async (p, i) => { const pins = S.pinned.filter(x => x !== p); pins.splice(i == null ? pins.length : i, 0, p); S.pinned = pins; acts.push(['pin', p, i]); return pins; },
   unpin: async p => { S.pinned = S.pinned.filter(x => x !== p); acts.push(['unpin', p]); return S.pinned; },

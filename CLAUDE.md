@@ -100,6 +100,12 @@ name exactly YourperDock.
   Without `CSC_LINK` the ad-hoc path still runs. A stable designated requirement is what keeps Screen Recording, Input
   Monitoring and Accessibility across updates (1.5.1 and before were ad-hoc, so 1.5.2 asks once more). The updater reads
   who signed a staged update (`signerOf`, `signed` in its state) for the card's seal only; it is never a gate.
+- 1.5.3, fixes and speed: the dock's frame writes `transform` on each slot and on its `.ic` (never the inherited `--x`/`--s`,
+  which restyled every slot subtree); `fit()` shrinks `--size` (and the body's `--gap`) until the dock fits its window, min 20;
+  `report()` sends the shelf's rest rect from offsets (never getBoundingClientRect, which counts the hide slide), deduped;
+  the pointer leaving the window is `document` mouseleave (window never gets it); `openStack` opens once at a time;
+  stack pictures are file URLs (`imageThumb`); widgets are broadcast only when they change; `did-finish-load` starts the
+  widgets. `npm run shots` needs a 3200x2000 xvfb screen (run.js passes it). `test/fix153.js` covers each fix.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
 

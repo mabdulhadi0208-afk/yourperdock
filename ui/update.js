@@ -1,4 +1,6 @@
-/* 1.5.2: signed and notarized. The updater reads who signed the update it staged (codesign, information only), and when
+/* 1.5.3: the patch digit of the version turns over on its own when a fix release arrives, and the card only asks for
+   a new height when its height changes (a download repainted it, and resized it, several times a second).
+   1.5.2: signed and notarized. The updater reads who signed the update it staged (codesign, information only), and when
    it is YourperDock's Apple Developer ID the card stamps a seal on the icon (one emerald ring leaves it, the chip under
    the version lands as "Apple notarized"), says why it matters (permissions stay granted across updates), and the
    last restart beat says so too. Anything else reads "Verified" as before.
@@ -58,12 +60,16 @@ function paint(u) {
   if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
   if (u && (u.status === 'ready' || u.status === 'updated') && u.status !== U.status) setTimeout(trade, U.status ? 120 : 1500);
   if (u && u.status === 'ready' && U.status && U.status !== 'ready' && !RM) $('#card').animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.012)', offset: .35 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.3,0,.2,1)' });
-  U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
+  const E = Y.esc; U = u || {}; const st = U.status || 'idle', L = String(U.latest || '').replace(/^v/, ''), C = U.current || '', c = $('#card');
   const recon = st === 'downloading' && !!U.reconnecting, dlErr = st === 'error' && U.errorKind === 'download';
   c.className = 'card ' + st + (recon ? ' recon' : '');
-  const V = (st === 'updated' || st === 'uptodate' || !L) ? C : L, VV = V.split('.').slice(0, 2).join('.'), bv = $('#bigv');
-  if (bv.textContent !== VV) { const had = bv.dataset.v; bv.textContent = VV; bv.dataset.v = VV; if (had && !matchMedia('(prefers-reduced-motion: reduce)').matches) bv.animate([{ opacity: 0, transform: 'translateY(16px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out' }); }
-  const E = Y.esc;
+  // 1.5.3: the big number carries the patch digit as a small emerald figure, and it is that digit that turns over when a
+  // fix release arrives (1.5.2 to 1.5.3 used to show 1.5 and 1.5, so nothing moved); a new minor version still rises whole
+  const V = (st === 'updated' || st === 'uptodate' || !L) ? C : L, parts = V.split('.'), VV = parts.slice(0, 2).join('.'), PP = parts[2] && parts[2] !== '0' ? parts[2] : '', bv = $('#bigv');
+  if (bv.dataset.v !== V) { const had = bv.dataset.v, hadVV = bv.dataset.vv; bv.innerHTML = E(VV) + (PP ? `<small>.${E(PP)}</small>` : ''); bv.dataset.v = V; bv.dataset.vv = VV;
+    if (had && !RM) { const ease = getComputedStyle(document.documentElement).getPropertyValue('--sp').trim() || 'ease-out', pp = bv.querySelector('small');
+      if (hadVV !== VV || !pp) bv.animate([{ opacity: 0, transform: 'translateY(16px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: ease });
+      else pp.animate([{ opacity: 0, transform: 'perspective(120px) rotateX(-90deg) translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 760, delay: 120, easing: ease, fill: 'backwards' }); } }
   const T = { available: ['New version', `YourperDock <em>${E(L)}</em> is here`, 'It downloads in the background. You choose when to restart.'], checking: ['Software update', 'Looking for updates', 'One moment.'],
     downloading: ['Downloading', `Getting YourperDock <em>${E(L)}</em>`, 'Keep working, the dock stays right where it is.'], unpacking: ['Almost there', `Checking <em>${E(L)}</em>`, 'Making sure the download is complete and exactly the release.'],
     ready: ['Ready to install', `YourperDock <em>${E(L)}</em> is ready`, U.signed === 'developer-id' ? 'Restart now, about 3 seconds. It is signed with YourperDock\'s Apple Developer ID and notarized, so the permissions you granted stay granted.' : 'Restart now. It takes about 3 seconds, your dock and settings stay exactly as they are, and Apple\'s Dock never flickers back.'],
@@ -101,7 +107,7 @@ function paint(u) {
   else if (st === 'updated' || st === 'uptodate') b.textContent = 'Done'; else b.textContent = 'Update now';
   b.classList.toggle('pri', !(st === 'downloading' || st === 'unpacking')); b.style.display = st === 'installing' ? 'none' : '';
   $('#skip').style.display = (st === 'available' || st === 'ready') ? '' : 'none'; $('#later').style.display = ['updated', 'uptodate', 'installing', 'checking', 'error'].includes(st) ? 'none' : '';
-  requestAnimationFrame(() => api?.updHeight(Math.ceil($('#card').offsetHeight + 40)));
+  requestAnimationFrame(() => { const h = Math.ceil($('#card').offsetHeight + 40); if (h !== paint.h) { paint.h = h; api?.updHeight(h); } });   // 1.5.3: only when it changes (progress repaints many times a second)
 }
 function pressed() { const b = $('#go'); b.classList.add('going'); b.innerHTML = '<i class="sp"></i>Starting'; clearTimeout(goT); goT = setTimeout(() => { b.classList.remove('going'); paint(U); }, 10000); }
 $('#go').onclick = () => { const st = U.status; if (['unpacking', 'checking', 'installing'].includes(st)) return;
