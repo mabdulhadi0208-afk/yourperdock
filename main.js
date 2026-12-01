@@ -13,9 +13,15 @@ const { MacDock } = require('./lib/macdock.js');
 const WhatsNew = require('./lib/whatsnew.js');
 const Updater = require('./lib/updater.js');
 const LidMath = require('./ui/lidmath.js');
+const LiveUI = require('./lib/liveui.js');
+const UIAPI = require('./lib/uiapi.js');
 const IS_MAC = process.platform === 'darwin';
 const TEST = !!process.env.YPD_TEST, SELFTEST = process.env.YPD_SELFTEST || '';
-const UI = (f) => path.join(__dirname, 'ui', f);
+// 1.5, live UI updates (lib/liveui.js): every page loads through UI()/loadUI(), from the live interface bundle in
+// userData/ui/<n> when there is a good one, else from the built-in ui/ folder.
+let Live = null;
+const UI = (f) => (Live ? Live.UI(f) : path.join(__dirname, 'ui', f));
+const loadUI = (win, f, opts) => (Live ? Live.load(win, f, opts) : win.loadFile(UI(f), opts));
 const PRELOAD = path.join(__dirname, 'preload.js');
 
 /* ------------------------------------------------------------------ log (~/Library/Logs/YourperDock/yourperdock.log) */
@@ -117,9 +123,9 @@ function makeDock(d) {
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
   try { win.setAlwaysOnTop(true, IS_MAC && !safeMode ? 'dock' : 'floating'); } catch { win.setAlwaysOnTop(true, 'floating'); }
   win.setIgnoreMouseEvents(true, { forward: true });
-  win.loadFile(UI('dock.html'), { query: { display: String(d.id) } });
-  const rec = { win, display: d, shown: true, pill: null };
-  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; win.showInactive(); if (!safeMode) Native.makeDock(win, true); refreshApps('load'); sendDropZones(); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
+  loadUI(win, 'dock.html', { query: { display: String(d.id) } });
+  const rec = { win, display: d, shown: true, pill: null, quiet: false };
+  win.webContents.on('did-finish-load', () => { if (win.isDestroyed()) return; if (!rec.quiet && !hiddenByUser) win.showInactive(); if (!liveStarted) { liveStarted = true; Live && Live.start(8000); } if (!safeMode) Native.makeDock(win, true); refreshApps('load'); sendDropZones(); if (S.spaces) win.webContents.send('spaces:update', spacesNow); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('dock', msg); });
   win.on('closed', () => { if (docks.get(d.id) === rec) docks.delete(d.id); });
   docks.set(d.id, rec);
@@ -304,7 +310,12 @@ ipcMain.handle('stack:drop', async (_e, dest, files, copy) => {
 ipcMain.handle('stack:undo', async () => { const d = lastStackDrop; lastStackDrop = null; if (!d) return 0; const n = await Stacks.undoDrop(d, (f) => shell.trashItem(f)); for (const st of S.stacks || []) broadcastDock('stack:changed', st.path); return n; });
 ipcMain.handle('login:items', () => loginItems(false));
 ipcMain.handle('login:set', (_e, p, on) => setLoginItem(p, !!on));
-ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown; updateTicks(); sendZones(); sendEdges(); });
+ipcMain.on('dock:shown', (e, shown) => { const r = dockFor(e); if (!r) return; r.shown = !!shown;
+  if (r.quiet && !shown) quietShown(r);
+  else if (!shown && Live && Live.isStale(r.win)) setTimeout(() => refreshLive('the dock went to rest'), 600);
+  updateTicks(); sendZones(); sendEdges(); });
+ipcMain.handle('liveui:state', () => (Live ? Live.info() : { n: 0, live: false, builtIn: false, network: false }));
+ipcMain.handle('liveui:builtin', (_e, on) => { if (!Live) return null; const r = Live.useBuiltIn(!!on); if (r.changed) { refreshLive('chosen in Settings', true); if (settingsWin && !settingsWin.isDestroyed()) loadUI(settingsWin, 'settings.html', { query: { s: 'about' } }); } return r; });
 // 1.3: haptics through the helper (protocol 5): alignment, level or generic. Only with Settings, Haptic feedback on, and
 // at most one alignment tap per 50 ms whatever the renderer asks. macOS plays them only while a finger is on a Force Touch trackpad.
 const HAPTIC_KINDS = ['alignment', 'level', 'generic']; let hapticAt = 0;
@@ -375,7 +386,7 @@ function ensureLid(query) {
   const win = lidWin = new BrowserWindow({ x: b.x, y: b.y, width: b.width, height: b.height, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, focusable: false,
     skipTaskbar: true, fullscreenable: false, enableLargerThanScreen: true, show: false, backgroundColor: '#00000000', webPreferences: { preload: PRELOAD, contextIsolation: true, backgroundThrottling: false } });
   try { win.setIgnoreMouseEvents(true); win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); win.setAlwaysOnTop(true, 'screen-saver'); } catch {}
-  win.loadFile(UI('lid.html'), { query: { ...query, ...(S.motion === 'off' ? { motion: 'off' } : {}) } });
+  loadUI(win, 'lid.html', { query: { ...query, ...(S.motion === 'off' ? { motion: 'off' } : {}) } });
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('lid', msg); });
   win.on('closed', () => { if (lidWin === win) { lidWin = null; lidPreviewing = false; } });
@@ -403,7 +414,7 @@ function openSettings(section) {
   settingsWin = new BrowserWindow({ width: 860, height: 620, minWidth: 760, minHeight: 520, show: false, title: 'YourperDock Settings', backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0c0a' : '#f6f3ed',
     ...(IS_MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } } : {}),
     webPreferences: { preload: PRELOAD, contextIsolation: true, spellcheck: false } });
-  settingsWin.loadFile(UI('settings.html'), { query: section ? { s: section } : {} });
+  loadUI(settingsWin, 'settings.html', { query: section ? { s: section } : {} });
   settingsWin.once('ready-to-show', () => { if (!SELFTEST && !TEST) { settingsWin.show(); settingsWin.focus(); } else settingsWin.showInactive(); });
   settingsWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log('settings', msg); });
   settingsWin.on('closed', () => (settingsWin = null));
@@ -414,7 +425,7 @@ function filmWindow(file, query) {
   const win = new BrowserWindow({ width: w, height: h, x: Math.round(d.x + d.width / 2 - w / 2), y: Math.round(d.y + d.height / 2 - h / 2), frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
     alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#00000000', webPreferences: { preload: PRELOAD, contextIsolation: true } });
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); win.setAlwaysOnTop(true, 'screen-saver'); } catch {}
-  win.loadFile(UI(file), { query });
+  loadUI(win, file, { query });
   win.once('ready-to-show', () => { if (win.isDestroyed()) return; win.show(); if (!TEST) win.focus(); });
   win.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2) log(file, msg); });
   // a film can never be left on screen: if the page does not finish on its own, the window goes
@@ -430,7 +441,7 @@ function showCard() {
   updWin = new BrowserWindow({ width: w, height: h, x: Math.round(d.x + d.width / 2 - w / 2), y: d.y + 14, frame: false, transparent: true, hasShadow: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#00000000',
     webPreferences: { preload: PRELOAD, contextIsolation: true } });
   try { updWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); updWin.setAlwaysOnTop(true, 'screen-saver'); } catch {}
-  updWin.loadFile(UI('update.html')); updWin.once('ready-to-show', () => updWin && !updWin.isDestroyed() && updWin.showInactive()); updWin.on('closed', () => (updWin = null));
+  loadUI(updWin, 'update.html'); updWin.once('ready-to-show', () => updWin && !updWin.isDestroyed() && updWin.showInactive()); updWin.on('closed', () => (updWin = null));
 }
 function hideCard() { if (updWin && !updWin.isDestroyed()) updWin.hide(); }
 
@@ -473,6 +484,36 @@ function applySettings(before) {
   if (before.hideMacDock !== S.hideMacDock || before.edge !== S.edge || before.macDockConfirmed !== S.macDockConfirmed) syncMacDock().catch(e => log('macdock', e));
   broadcast('settings:update', publicSettings());
   updateTicks();
+}
+
+/* ------------------------------------------------------------------ 1.5: live UI updates (lib/liveui.js)
+   A new interface bundle is used by every window that loads after it arrives. Docks at rest reload quietly: only a dock
+   that auto-hide has tucked away (or that you hid) is reloaded, with its window see-through until the new page has tucked
+   itself away too, so nothing moves on screen. A dock in use, or shown all the time, waits for its next natural load.
+   Settings, the films, the update card and the lid overlay always wait for their next load. A bundle marked bad
+   (lib/liveui.js, the launch guard) reloads its windows from the built-in interface at once. */
+let liveStarted = false;
+function reloadDock(r, quiet) {
+  if (!r || r.win.isDestroyed()) return;
+  r.over = false; r.quiet = !!quiet && !hiddenByUser;
+  try { r.win.setIgnoreMouseEvents(true, { forward: true }); } catch {}
+  if (r.quiet) { try { r.win.setOpacity(0); } catch {} clearTimeout(r.quietT); r.quietT = setTimeout(() => quietShown(r), 5000); r.quietT.unref?.(); }
+  loadUI(r.win, 'dock.html', { query: { display: String(r.display.id) } });
+}
+function quietShown(r) { clearTimeout(r.quietT); if (!r.quiet) return; r.quiet = false; if (r.win.isDestroyed()) return; try { r.win.setOpacity(1); } catch {} if (!hiddenByUser) r.win.showInactive(); sendEdges(); }
+function refreshLive(why, now) {
+  if (!Live) return;
+  for (const r of docks.values()) {
+    if (r.win.isDestroyed() || !Live.isStale(r.win)) continue;
+    const atRest = hiddenByUser || (r.shown === false && !r.over && !r.fileDrag && !r.win.isFocused());
+    if (now || atRest) { log('live ui: reloading a dock', now ? '(' + why + ')' : 'at rest'); reloadDock(r, atRest); }
+  }
+}
+function onLiveBad() {
+  // the bad bundle's windows come back on the built-in interface right away
+  for (const r of docks.values()) if (Live.isStale(r.win)) reloadDock(r, false);
+  for (const w of [settingsWin, updWin, wnWin, introWin]) if (w && !w.isDestroyed() && Live.isStale(w)) { const u = new URL(w.webContents.getURL()); loadUI(w, path.basename(u.pathname), { query: Object.fromEntries(u.searchParams) }); }
+  if (lidWin && Live.isStale(lidWin)) dropLid();
 }
 
 /* ------------------------------------------------------------------ launch guard (1.2.1)
@@ -520,6 +561,9 @@ else {
     if (S.macDockBackup && !(S.hideMacDock && S.macDockConfirmed)) { log('macdock: restoring a Dock left hidden by the last run'); await macDock.restore().catch(e => log(e)); }
     nativeTheme.themeSource = S.theme === 'paper' ? 'light' : S.theme === 'ink' ? 'dark' : 'system';
     launchGuardStart();
+    const liveBase = (TEST || !app.isPackaged) ? process.env.YPD_LIVEUI_BASE : '';
+    Live = LiveUI.create({ app, repo: UIAPI.REPO, bundled: __dirname, uiApi: UIAPI.UI_API, livePaths: UIAPI.LIVE_PATHS, required: UIAPI.REQUIRED, log,
+      network: liveBase ? true : !(TEST || SELFTEST), base: liveBase || undefined, onReady: () => refreshLive('a new interface arrived'), onBad: () => onLiveBad() }).init();
     makeTray(); placeDocks(); registerShortcuts();
     setTimeout(launchGuardDone, 6000);
     screen.on('display-added', placeDocks); screen.on('display-removed', placeDocks); screen.on('display-metrics-changed', placeDocks);
@@ -563,6 +607,7 @@ async function selfTest() {
     if (IS_MAC) ok(await until(() => helperProtocol >= 5, 5000), `the helper speaks protocol 5, haptics and the edge watch (${helperProtocol})`);
     ok(S.hideDelay === 200 || Settings.HIDE_DELAYS.includes(S.hideDelay), `1.3: auto-hide waits ${S.hideDelay} ms, haptics ${S.haptics ? 'on' : 'off'}`);
     ok(typeof loginItems === 'function' && typeof setLoginItem === 'function', 'login items are wired (not asked here: that would need the Automation prompt)');
+    { const li = Live && Live.info(); ok(!!li && li.network === false && Live.root() === __dirname && /ui[\/\\]dock\.html$/.test(UI('dock.html')), `1.5: live UI updates are wired, offline in the self test, on the built-in interface (API ${UIAPI.UI_API})`); }
     const helperOk = !IS_MAC || !!helper; ok(helperOk, 'native helper started' + (helper ? '' : ' (not on this OS)'));
   } catch (e) { ok(false, 'self test crashed: ' + e.message); }
   const fails = out.filter(l => l.startsWith('FAIL')).length;
@@ -571,4 +616,4 @@ async function selfTest() {
   try { process.stdout.write(out.join('\n') + '\n' + (fails ? 'SELFTEST FAILED\n' : 'SELFTEST PASS\n')); } catch {}
   cleanExit(); app.exit(fails ? 1 : 0);
 }
-module.exports = { _test: { haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };
+module.exports = { _test: { get Live() { return Live; }, refreshLive, reloadDock, haptic, sendEdges, get helperProtocol() { return helperProtocol; }, get S() { return S; }, get spaces() { return spacesNow; }, fileDragOver, sendDropZones, docks, macDock, stats, refreshApps, playIntro, playWhatsNew, openSettings, showCard, Updater, cleanExit, get helper() { return helper; }, patch, get lidWin() { return lidWin; }, get lidSupported() { return lidSupported; }, get lidFx() { return lidState(); }, lidPreview, dropLid, lidGrant } };

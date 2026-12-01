@@ -1,0 +1,80 @@
+name: Live UI
+# Live UI updates (lib/liveui.js): a push to main that changes only the interface (ui/, fonts/, build/icon.png) packs it as
+# ui-<n>.zip plus manifest.json (n = this workflow's run number, sha256, minShell = UI_API from lib/uiapi.js, appVersion,
+# the file list) and publishes both on the rolling prerelease `ui-live`. Apps on that release pick it up within 4 hours.
+# The prerelease is never marked Latest: the app updater reads releases/latest. Full releases stay in build.yml.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ui/**'
+      - 'fonts/**'
+      - 'build/icon.png'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: live-ui
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Unit tests for live UI (manifests, zip, a fake ui-live release)
+        run: node test/liveui.js
+      - name: Pack the interface (only if everything since the release users run is interface)
+        id: pack
+        run: |
+          set +e
+          node scripts/liveui-pack.js "$GITHUB_RUN_NUMBER" out --base-check
+          code=$?
+          set -e
+          if [ "$code" = 3 ]; then
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+            echo "::notice::No live interface this time; it ships with the next full release."
+            exit 0
+          fi
+          [ "$code" = 0 ] || exit "$code"
+          echo "publish=yes" >> "$GITHUB_OUTPUT"
+          cat out/manifest.json
+      - name: Publish on the ui-live prerelease (never Latest)
+        if: steps.pack.outputs.publish == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          R="$GITHUB_REPOSITORY"; N="$GITHUB_RUN_NUMBER"
+          if ! gh api "repos/$R/releases/tags/ui-live" >/dev/null 2>&1; then
+            gh release create ui-live --repo "$R" --prerelease --latest=false --target "$GITHUB_SHA" --title "Live interface" \
+              --notes "Interface bundles for live UI updates. The app downloads these on its own; this is not an app release."
+          fi
+          # the zip first, then the manifest that points at it, so a manifest never names a zip that is not there yet
+          gh release upload ui-live "out/ui-$N.zip" --repo "$R" --clobber
+          gh release upload ui-live out/manifest.json --repo "$R" --clobber
+          gh release edit ui-live --repo "$R" --prerelease --latest=false
+          # keep the three newest zips
+          gh api "repos/$R/releases/tags/ui-live" --jq '.assets[] | select(.name | test("^ui-[0-9]+\\.zip$")) | .name' \
+            | sort -t- -k2 -n -r | tail -n +4 | while read -r old; do
+              gh release delete-asset ui-live "$old" --repo "$R" -y || true
+            done
+      - name: Check what apps will read
+        if: steps.pack.outputs.publish == 'yes'
+        run: |
+          set -e
+          R="$GITHUB_REPOSITORY"; N="$GITHUB_RUN_NUMBER"
+          for i in $(seq 1 10); do
+            curl -sfL -o got.json "https://github.com/$R/releases/download/ui-live/manifest.json" && node -e "process.exit(require('./got.json').n === $N ? 0 : 1)" && break
+            sleep 6
+          done
+          node -e "const m = require('./got.json'); if (m.n !== $N) { console.log('::error::manifest.json says n ' + m.n + ', not $N'); process.exit(1); } console.log('ui-live manifest n', m.n, 'minShell', m.minShell, 'for', m.appVersion)"
+          curl -sfL -o got.zip "https://github.com/$R/releases/download/ui-live/ui-$N.zip"
+          node -e "const c = require('crypto'), m = require('./got.json'); const h = c.createHash('sha256').update(require('fs').readFileSync('got.zip')).digest('hex'); if (h !== m.sha256) { console.log('::error::the published zip does not match its manifest'); process.exit(1); } console.log('zip matches its sha256')"
+          L=$(curl -sI -o /dev/null -w '%{redirect_url}' "https://github.com/$R/releases/latest")
+          case "$L" in */tag/ui-live) echo "::error::ui-live became Latest"; exit 1;; *) echo "releases/latest -> $L";; esac

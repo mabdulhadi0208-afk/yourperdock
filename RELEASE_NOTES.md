@@ -1,3 +1,13 @@
+## YourperDock 1.5.0: live interface updates
+
+- Fixes and touches to the dock, Settings, the intro, What's new and the update card can now reach you between releases, the way a website updates: no download to wait for and no restart
+- A new interface is used the next time a screen opens. The dock swaps to it quietly while auto-hide has it tucked away, and never while you are using it
+- Every few hours YourperDock asks GitHub whether a new interface is out. It sends nothing about you or your Mac
+- Each interface is checked against its fingerprint before it is used, only screens ever change this way (never the parts that run your Mac's Dock), and full releases still come through the updater as before
+- If a new interface ever fails to open or misbehaves, YourperDock sets it aside and the built-in interface comes back on its own
+- Settings, About shows which interface runs, and Use the built-in interface takes you back to the one that came with the app at any time
+- The intro shows a new interface arriving in place, and the update card says when one came in since your release
+
 ## YourperDock 1.4.0: the glass fold
 
 - Close your MacBook and your desktop seems to stay right where it was while the glass tilts away over it: the picture keeps its place in space, frosts over as the lid comes down and darkens from the top, like glass. Open the lid and it is gone

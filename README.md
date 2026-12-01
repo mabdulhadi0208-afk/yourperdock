@@ -81,6 +81,8 @@ xvfb-run -a npx electron test/helper11.js --no-sandbox   # 1.1: Spaces, file dra
 xvfb-run -a npx electron test/lag.js --no-sandbox        # start-up blocks, IPC times, idle CPU, frame work in the real window
 xvfb-run -a npx electron test/flow.js --no-sandbox       # the flow hover clipped and readable, light and dark
 xvfb-run -a npx electron test/whatsnew.js --no-sandbox   # What's new plays once, the intro's tutorial
+node test/liveui.js                                      # 1.5: live UI manifests (hash, minShell, older n), zip, a fake ui-live release
+xvfb-run -a npx electron test/liveui-e2e.js --no-sandbox # 1.5: download, verify, switch, Use the built-in interface, a broken bundle falls back
 SHOTS=/some/dir npm run shots                            # screenshots at 2x (test/shots2x.js), light and dark
 SHOTS=/some/dir npm run shots:1x                         # the same at 1x (test/shots.js)
 node scripts/icon.js                                     # the icon (needs Playwright's Chromium and Pillow)

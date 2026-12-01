@@ -4,7 +4,7 @@
 (() => {
 'use strict';
 const api = window.ypd, M = window.Mag, Y = window.YPD, $ = (s, r = document) => r.querySelector(s);
-let S = {}, INFO = { version: '1.0.0', fps: 60, displays: [] };
+let S = {}, INFO = { version: '1.0.0', fps: 60, displays: [] }, LIVE = { n: 0, live: false, builtIn: false };
 { const r = M.simulate(M.SPRINGS.pop, 0, 1, 120, 2000), end = (r.settleMs || 900) / 1000, pts = []; for (let i = 0; i <= 32; i++) { const t = end * i / 32, p = r.path.find(q => q[0] >= t) || r.path[r.path.length - 1]; pts.push(i === 32 ? 1 : p[1]); } document.documentElement.style.setProperty('--sp', `linear(${pts.map(x => +x.toFixed(4)).join(', ')})`); }
 
 /* ---------------------------------------------------------------- springs on one rAF loop that stops when settled */
@@ -75,11 +75,19 @@ function pages() {
       ${row('Show the update card', 'A small card at the top of the screen when an update is ready.', tg('updater.popup'))}
       ${row('YourperDock ' + Y.esc(INFO.version), '', `<button class="btn flow" id="checkNow">Check for updates</button>`)}</div>`,
     about: `<div class="sec"><div class="about"><img src="../build/icon.png" alt=""><div><h3>YourperDock</h3><p>Version ${Y.esc(INFO.version)}. The perfect dock, in Lumen's look and motion.</p></div></div>
-      <div class="row"><div class="lab"><b>Watch again</b></div><div class="ctl actions"><button class="btn flow" id="intro">The intro</button><button class="btn flow" id="wn">What's new</button></div></div></div>
+      <div class="row"><div class="lab"><b>Watch again</b></div><div class="ctl actions"><button class="btn flow" id="intro">The intro</button><button class="btn flow" id="wn">What's new</button></div></div>
+      ${liveRow()}</div>
       <div class="sec"><h2>Your settings</h2>
       <div class="row"><div class="lab"><b>Export and import</b><small>Everything here as one small file, to keep or to bring to another Mac.</small></div><div class="ctl actions"><button class="btn flow" id="exp">Export...</button><button class="btn flow" id="imp">Import...</button></div></div>
       <div class="row"><div class="lab"><b>Start over</b><small>Every setting back to how it came. Your kept apps go back to the defaults.</small></div><div class="ctl"><button class="btn flow dg" id="reset">Reset</button></div></div></div>`,
   };
+}
+// 1.5: live UI updates. Which interface runs, and the way back to the one that came with the app.
+function liveRow() {
+  const label = LIVE.live ? `Interface ${LIVE.n} (live)` : LIVE.builtIn && LIVE.available ? 'Built-in interface (chosen)' : 'Built-in interface';
+  const hint = 'Small fixes to these screens can arrive between releases. Every few hours YourperDock asks GitHub whether a new interface is out; it sends nothing about you or your Mac. If a new interface ever misbehaves, the built-in one comes back on its own.';
+  const ctl = LIVE.live ? `<button class="btn flow" id="liveBuiltIn">Use the built-in interface</button>` : LIVE.builtIn ? `<button class="btn flow" id="liveOn">Use live interface updates</button>` : '';
+  return `<div class="row" id="liverow"><div class="lab"><b>${Y.esc(label)}</b><small>${hint}</small></div><div class="ctl actions">${ctl}</div></div>`;
 }
 function build() {
   const nav = $('#nav'); nav.querySelectorAll('button').forEach(b => b.remove());
@@ -130,6 +138,8 @@ function wire() {
   on('lidpv', async () => { await api?.lidPreview?.(); toast('Previewing the lid animation'); });
   on('lidgrant', async () => { await api?.lidGrant?.(); toast('Turn on YourperDock in Screen Recording, then reopen YourperDock'); });
   on('intro', () => api?.playIntro()); on('wn', () => api?.playWhatsNew());
+  on('liveBuiltIn', async () => { const r = await api?.liveUIBuiltIn?.(true); if (r && !r.changed) { LIVE = r; build(); go('about', true); } });
+  on('liveOn', async () => { const r = await api?.liveUIBuiltIn?.(false); if (r && !r.changed) { LIVE = r; build(); go('about', true); toast('Live interface updates are on'); } });
   on('exp', async () => { const r = await api?.exportSettings(); if (r?.ok) toast(r.file ? 'Settings exported' : 'Settings ready to export'); });
   on('imp', async () => { const r = await api?.importSettings(); if (r?.ok) { S = r.settings; paint(); toast('Settings imported'); } else if (r?.error) toast(r.error); });
   on('reset', async () => { S = await api?.resetSettings() || S; paint(); toast('Every setting is back to how it came'); });
@@ -185,7 +195,7 @@ document.addEventListener('mousemove', e => { if (!PV) return; const p = $('#pre
 
 let toastT = 0; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2400); }
 (async () => {
-  INFO = { ...INFO, ...(await api?.info() || {}) }; S = await api?.getSettings() || {};
+  INFO = { ...INFO, ...(await api?.info() || {}) }; S = await api?.getSettings() || {}; LIVE = { ...LIVE, ...(await api?.liveUI?.() || {}) };
   $('#ver').textContent = 'Version ' + INFO.version; $('#mark').innerHTML = '<img src="../build/icon.png" alt="">';
   build(); go(new URLSearchParams(location.search).get('s') || 'dock', true);
   api?.on('settings:update', s => { S = s; paint(); });

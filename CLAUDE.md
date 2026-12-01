@@ -27,11 +27,12 @@ name exactly YourperDock.
 ## Code map
 
 - `main.js`: the main process: settings, the dock windows (one per display), the helper, Apple's Dock, widgets data,
-  IPC (timed by the lag watch), the Settings, intro, What's new and update card windows, the menu-bar icon, shortcuts,
+  IPC (timed by the lag watch), the Settings, intro, What's new and update card windows (all loaded through `loadUI`, 1.5), the menu-bar icon, shortcuts,
   and the release gate's self test (`YPD_SELFTEST=1`).
 - `preload.js`: the only bridge (`window.ypd`).
 - `lib/`: `settings.js` (defaults, sanitize, export and import), `macdock.js`, `native.js` (helper and add-on),
-  `apps.js` (running apps, icons, badges), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`.
+  `apps.js` (running apps, icons, badges), `stacks.js`, `updater.js` (from Surge 3.1.3), `whatsnew.js`, `procs.js`,
+  `liveui.js` and `uiapi.js` (1.5, live UI updates).
 - `ui/`: `dock.html/.css/.js` (the dock), `magnify.js` (springs and magnification, shared with the tests), `lid.*` and `lidmath.js` (1.2, the lid fold),
   `settings.*`, `intro.*`, `whatsnew.*`, `update.*`, `film.css`, `maison.css`, `flow.js`, `uisounds.js`, `spring.js`.
 - `native/`: `ypd-dock.swift` (the helper: fullscreen, app events, keep windows clear, window actions, the Dock guard,
@@ -77,3 +78,32 @@ name exactly YourperDock.
   body; the "1.4" block at the end of `ui/dock.css` (`#ground` is the one shadow under the shelf). New installs get size 56.
 - `test/`: `run.js` runs everything; `fakeapi.js` and `fake-helper.js` stand in for the main process and the helper.
   `gestures.js` and `helper11.js` cover 1.1, `lid.js` covers 1.2. `npm run shots` takes the 2x screenshots (`shots2x.js`), `shots:1x` the 1x.
+
+## Live UI updates (1.5)
+
+Screens can ship like a website deploy, without a release.
+
+- **How a UI-only change ships:** change files under `ui/`, `fonts/` or `build/icon.png` and push to `main`. No version
+  bump. `.github/workflows/live-ui.yml` runs `test/liveui.js`, packs the interface with `scripts/liveui-pack.js`
+  (`ui-<n>.zip` plus `manifest.json`: `n` = the workflow run number, `sha256`, `size`, `minShell`, `appVersion`, `files`)
+  and uploads both to the rolling prerelease `ui-live` (never Latest: the updater reads releases/latest). Apps pick it up
+  within 4 hours and use it the next time a window loads.
+- It only publishes when everything changed since the tag of the current `package.json` version (`v<version>`) is
+  interface, docs, tests or workflows (`--base-check`). If `main.js`, `preload.js`, `lib/` or `native/` changed too, or the
+  version is not released yet, it skips and the change ships with the next full release.
+- **Never live:** `main.js`, `preload.js`, `lib/` (main-process code, including `ui/lidmath.js` as main reads it: main always
+  uses the built-in copy), `native/`. A bundle can only hold `LIVE_PATHS` files of interface types (`lib/liveui.js` `safeEntry`).
+- **The preload API:** `UI_API` in `lib/uiapi.js` (the manifest's `minShell`). Bump it whenever the preload's channels or
+  methods change (or what main answers on them in a way pages rely on), and update `PRELOAD_SHA256` (`sha256sum preload.js`);
+  `test/liveui.js` fails until you do. A bundle with a higher `minShell` only goes to apps that have the new preload.
+- **App side:** `lib/liveui.js`. Every page loads through `loadUI(win, file)` / `UI(file)` in `main.js`, from
+  `userData/ui/<n>/ui/` when a good bundle is there (the bundle keeps the repo layout, so `../fonts` and `../build` work),
+  else from the built-in `ui/`. A bundle built for an older app version than the one running is ignored (the built-in
+  interface is newer). The dock reloads onto a new bundle quietly only while auto-hide has it tucked away (or you hid it);
+  Settings, films, the update card and the lid overlay wait for their next load.
+- **Safety:** a window on a live bundle that fails to load, crashes, or throws an uncaught error in its first 10 s is a
+  strike; two strikes mark the bundle bad (`userData/ui/live.json`) and every window reloads on the built-in interface.
+  Settings, About shows "Interface n (live)" and offers Use the built-in interface. No network in tests or the self test
+  unless `YPD_LIVEUI_BASE` points at a fake server (`test/liveui.js`, `test/liveui-e2e.js`).
+- Rule 3 (What's new, the intro, the update card) still applies to full releases only. A live UI push does not rewrite
+  `WHATS_NEW` or bump the version.

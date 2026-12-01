@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('ypd', {
   stackDrop: (dest, files, copy) => inv('stack:drop', dest, files, !!copy), stackUndo: () => inv('stack:undo'),
   loginItems: () => inv('login:items'), setLoginItem: (p, on) => inv('login:set', p, !!on),
   pathFor: (f) => { try { return webUtils.getPathForFile(f); } catch { return null; } },
+  liveUI: () => inv('liveui:state'), liveUIBuiltIn: (on) => inv('liveui:builtin', !!on),
   lidIdle: () => snd('lid:idle'), lidPreview: () => inv('lid:preview'), lidState: () => inv('lid:state'), lidGrant: () => inv('lid:grant'),
   platform: process.platform,
 });

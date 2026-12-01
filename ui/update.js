@@ -1,4 +1,6 @@
-/* 1.4: the card tilts up into place like a lid opening, clearing from dark glass.
+/* 1.5: up to date, the card also says when a newer interface came in on its own since this release (live UI updates),
+   and its line rises in on its own beat. It says nothing extra when the built-in interface runs.
+   1.4: the card tilts up into place like a lid opening, clearing from dark glass.
    1.3: under the version, a small shelf swells in one wave as the card arrives (the dock's own magnification, played once),
    and the card settles with a calm spring when the update is ready to install.
    1.2: the card unfolds from a hinge line when it arrives and folds shut as YourperDock restarts, like the lid fold.
@@ -27,7 +29,7 @@ else $('#mini b').style.opacity = '1';
 let folded = null;
 function foldShut() { if (RM || folded) return; folded = $('#card').animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.04)', opacity: 1, offset: .8 }, { transform: 'scaleY(.04)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.6,0,.25,1)', fill: 'forwards' }); }
 function unfold() { if (folded) { folded.cancel(); folded = null; } }
-let U = {}, restartT = [], goT = 0;
+let U = {}, restartT = [], goT = 0, LIVE = { live: false, n: 0 };
 function paint(u) {
   if (u && u.status !== U.status) { clearTimeout(goT); $('#go').classList.remove('going'); }
   if (u && u.status === 'ready' && U.status && U.status !== 'ready' && !RM) $('#card').animate([{ transform: 'none' }, { transform: 'translateY(-3px) scale(1.012)', offset: .35 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.3,0,.2,1)' });
@@ -44,6 +46,7 @@ function paint(u) {
     error: dlErr ? ['Update paused', `<em>${E(L)}</em> did not finish`, ''] : U.errorKind === 'check' ? ['Update paused', 'Could not check', ''] : ['Update paused', 'Not this time', ''],
     uptodate: ['All good', 'YourperDock is up to date', ''], updated: ['You are on the new version', `Welcome to YourperDock <em>${E(C)}</em>`, 'Here is what changed.'] }[st] || ['Software update', 'Update YourperDock', ''];
   $('#eye').textContent = T[0]; $('#title').innerHTML = T[1]; $('#sub').textContent = T[2]; $('#sub').style.display = T[2] ? '' : 'none';
+  if (st === 'uptodate' && LIVE.live) { $('#sub').textContent = `Interface ${LIVE.n} came in on its own since this release. Small fixes to these screens keep arriving without a restart.`; $('#sub').style.display = ''; if (!paint.liveSaid && !RM) { paint.liveSaid = true; $('#sub').animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 160, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }); } }
   if (recon) { $('#eye').textContent = 'Reconnecting'; $('#sub').textContent = 'GitHub stopped sending for a moment. YourperDock picks up where it left off.'; $('#sub').style.display = ''; }
   const flow = (['available', 'downloading', 'unpacking', 'ready', 'installing'].includes(st) || dlErr) && L && L !== C;
   $('#tube').style.display = flow ? '' : 'none'; $('#steps').style.display = flow && st !== 'available' ? '' : 'none'; $('#from').textContent = C; $('#to').textContent = L;
@@ -81,6 +84,6 @@ $('#go').onclick = () => { const st = U.status; if (['unpacking', 'checking', 'i
 $('#later').onclick = () => api?.updater('later'); $('#web').onclick = () => api?.updater('browser'); $('#skip').onclick = () => api?.updater('skip');
 $('#x').onclick = () => api?.updater(U.status === 'updated' || U.status === 'uptodate' ? 'close' : 'later');
 addEventListener('keydown', e => { if (e.key === 'Escape') $('#x').click(); else if (e.key === 'Enter' && !$('#go').disabled && U.status !== 'downloading') $('#go').click(); });
-(async () => { paint(await api?.updater('state') || {}); api?.on('updater:state', paint); })();
+(async () => { LIVE = await api?.liveUI?.().catch(() => null) || LIVE; paint(await api?.updater('state') || {}); api?.on('updater:state', paint); })();
 window.__upd = { paint };
 })();
