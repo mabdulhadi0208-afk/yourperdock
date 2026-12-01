@@ -13,7 +13,7 @@ ok=0
 for attempt in 1 2; do
   # notarytool's own wait limit stays under the step's timeout-minutes, so a slow notary fails here with a message
   set +e
-  xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait --timeout 25m --output-format json > "$OUT"
+  xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait --timeout 140m --output-format json > "$OUT"
   rc=$?
   set -e
   STATUS=$(node -e "try { console.log(JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).status || '') } catch { console.log('') }" "$OUT")
