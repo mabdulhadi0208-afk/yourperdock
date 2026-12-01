@@ -9,12 +9,21 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read   # the mac job reads the test jobs' results before it publishes
+# One run per branch at a time, so an older run can never publish over a newer one. Runs on main are never cancelled
+# halfway (they publish); on test branches a newer push cancels the older run.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
+    # npm test takes about 6 minutes in one go: three machines each run a third of it (.github/ci/shard.js)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,9 +31,14 @@ jobs:
           node-version: 20
           cache: npm
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb zip unzip >/dev/null
-      - run: npm ci --no-audit --no-fund
-      - name: npm test (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, 1.1 gestures and helper, lag, flow, What's new)
-        run: npm test
+      - run: npm ci --no-audit --no-fund --prefer-offline
+      - name: npm test, shard ${{ matrix.shard }} of 3 (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, gestures, helper, lag, flow, What's new)
+        run: |
+          T=$(node .github/ci/shard.js ${{ matrix.shard }})
+          [ -n "$T" ] || { echo "nothing left for this shard"; exit 0; }
+          echo "tests: $T"
+          # shellcheck disable=SC2086
+          node test/run.js $T
 
   # mac builds and runs its own gates while test runs; publish waits for both, so a failing test still blocks the release.
   mac:
@@ -44,7 +58,7 @@ jobs:
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --prefer-offline
       - name: Compiler version (part of the native build cache key)
         id: swift
         run: echo "hash=$(xcrun swiftc --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -138,7 +152,7 @@ jobs:
           else
             echo "SIGN_ID=-" >> $GITHUB_ENV; echo "no MAC_CERT_P12 secret: ad-hoc signing"
           fi
-      - name: Package, sign, zip and DMG
+      - name: Package, sign and zip
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
         run: |
           set -e
@@ -149,9 +163,7 @@ jobs:
           codesign --force --deep --sign "$SIGN_ID" "$APP"
           codesign --verify --deep --strict "$APP"
           ( cd "$(dirname "$APP")" && ditto -c -k --sequesterRsrc --keepParent YourperDock.app ../YourperDock-mac-arm64.zip )
-          STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname YourperDock -srcfolder "$STAGE" -ov -format UDZO -imagekey zlib-level=9 -quiet dist/YourperDock-mac-arm64.dmg
-          ls -la dist/*.dmg dist/*.zip
+          ls -la dist/*.zip
       - name: Release gate (refuse to publish broken files)
         run: |
           set -e
@@ -162,8 +174,6 @@ jobs:
           [ -f "$APP/Contents/Resources/native/ypd-dockwin.node" ] && echo "add-on bundled" || { echo "::error::add-on missing"; exit 1; }
           for f in main.js preload.js lib/updater.js lib/macdock.js lib/procs.js lib/procwork.js ui/dock.html ui/dock.js ui/magnify.js ui/settings.html ui/intro.html ui/whatsnew.html ui/update.html ui/maison.css fonts/geist.woff2 fonts/instrument-serif.woff2 assets/trayTemplate.png build/icon.png; do
             npx --yes @electron/asar list "$APP/Contents/Resources/app.asar" | grep -q "/$f$" && echo "bundled $f" || { echo "::error::$f missing from the app"; exit 1; }; done
-          MNT=$(mktemp -d); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" dist/YourperDock-mac-arm64.dmg
-          codesign --verify --deep --strict "$MNT/YourperDock.app" && test -L "$MNT/Applications" && echo "dmg holds a valid app and the Applications shortcut"; hdiutil detach -quiet "$MNT"
           # 1. the self test, from the packaged app (1.1: includes a file drag over the dock making the click-through window
           #    catch the pointer, read back from NSWindow.ignoresMouseEvents by the add-on, and the helper on protocol 3)
           YPD_SELFTEST=1 "$APP/Contents/MacOS/YourperDock" | tee selftest.txt; grep -q "SELFTEST PASS" selftest.txt || { echo "::error::self test failed"; cat $L/yourperdock.log; exit 1; }
@@ -193,15 +203,52 @@ jobs:
           pgrep -u "$(id -u)" -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" >/dev/null && { echo "::error::came back after a normal quit"; exit 1; } || echo "a normal quit stays quit"
           [ "$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset)" = "$BEFORE" ] && echo "Apple's Dock restored after a normal quit" || { echo "::error::not restored after quit"; exit 1; }
           echo "----- yourperdock.log"; cat $L/yourperdock.log; echo "----- update.log"; cat $L/update.log
-          for f in dist/YourperDock-mac-arm64.dmg dist/YourperDock-mac-arm64.zip; do s=$(stat -f%z "$f"); [ "$s" -gt 50000000 ] && echo "$f $s bytes" || { echo "::error::$f too small ($s)"; exit 1; }; done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac
-          path: |
-            dist/YourperDock-mac-arm64.zip
-            dist/YourperDock-mac-arm64.dmg
-          if-no-files-found: error
-          retention-days: 7
+          for f in dist/YourperDock-mac-arm64.zip; do s=$(stat -f%z "$f"); [ "$s" -gt 50000000 ] && echo "$f $s bytes" || { echo "::error::$f too small ($s)"; exit 1; }; done
+      - name: Wait for the Linux tests (nothing is published unless every test shard passed)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 120); do
+            J=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '[.jobs[] | select(.name == "test" or (.name | startswith("test (")))]')
+            n=$(echo "$J" | jq length); left=$(echo "$J" | jq '[.[] | select(.status != "completed")] | length'); bad=$(echo "$J" | jq '[.[] | select(.status == "completed" and .conclusion != "success")] | length')
+            if [ "$bad" != 0 ]; then echo "::error::the Linux tests did not pass: not publishing"; echo "$J" | jq -r '.[] | "\(.name) \(.status) \(.conclusion)"'; exit 1; fi
+            if [ "$n" -gt 0 ] && [ "$left" = 0 ]; then echo "all $n test jobs passed"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::the Linux tests did not finish within 20 minutes"; exit 1
+      - id: v
+        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+      - name: Publish the zip (the updater's file) as soon as the gates and the tests passed
+        if: github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=v${{ steps.v.outputs.version }}
+          test -s dist/YourperDock-mac-arm64.zip || { echo "zip missing"; exit 1; }
+          if gh release view "$T" >/dev/null 2>&1; then gh release upload "$T" dist/YourperDock-mac-arm64.zip --clobber
+          else gh release create "$T" --draft --target "$GITHUB_SHA" --title "YourperDock ${{ steps.v.outputs.version }}" --notes-file RELEASE_NOTES.md dist/YourperDock-mac-arm64.zip; fi
+          gh release edit "$T" --draft=false --latest
+      - name: DMG (hard time limit and one retry, hdiutil can hang)
+        run: |
+          APP=$(ls -d dist/mac*/YourperDock.app | head -1)
+          STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
+          ok=0
+          for attempt in 1 2; do
+            rm -f dist/YourperDock-mac-arm64.dmg
+            if bash .github/ci/limit.sh 300 hdiutil create -volname YourperDock -srcfolder "$STAGE" -ov -format UDZO -imagekey zlib-level=9 -quiet dist/YourperDock-mac-arm64.dmg; then ok=1; break; fi
+            echo "::warning::hdiutil attempt $attempt failed"
+            for v in "/Volumes/YourperDock" "/Volumes/YourperDock "[0-9]*; do if [ -d "$v" ]; then hdiutil detach -force "$v" || true; fi; done
+            sleep 5
+          done
+          [ "$ok" = 1 ] || { echo "::error::could not create the DMG"; exit 1; }
+          MNT=$(mktemp -d); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" dist/YourperDock-mac-arm64.dmg
+          if codesign --verify --deep --strict "$MNT/YourperDock.app" && test -L "$MNT/Applications"; then echo "dmg holds a valid app and the Applications shortcut"; else echo "::error::the dmg app is not valid or the Applications shortcut is missing"; hdiutil detach -quiet "$MNT"; exit 1; fi
+          hdiutil detach -quiet "$MNT"
+          s=$(stat -f%z dist/YourperDock-mac-arm64.dmg); [ "$s" -gt 50000000 ] && echo "dmg $s bytes" || { echo "::error::dmg too small ($s)"; exit 1; }
+      - name: Add the DMG to the release
+        if: github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release upload "v${{ steps.v.outputs.version }}" dist/YourperDock-mac-arm64.dmg --clobber
       - name: Put the Mac's own keychain back (self-hosted runner only)
         if: always() && runner.environment == 'self-hosted'
         run: |
@@ -210,28 +257,15 @@ jobs:
           security default-keychain -s login.keychain
           rm -f cert.p12
 
-  publish:
-    # only when both the Linux tests and the mac build with its release gate passed
-    needs: [test, mac]
+  contract:
+    # checks the published release from the outside, the way installed copies see it (off the Mac runner)
+    needs: mac
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: mac
-          path: dist
       - id: v
         run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-      - name: Publish the release
-        if: github.ref == 'refs/heads/main'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          T=v${{ steps.v.outputs.version }}
-          for f in dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg; do test -s "$f" || { echo "$f missing"; exit 1; }; done
-          if gh release view "$T" >/dev/null 2>&1; then gh release upload "$T" dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg --clobber
-          else gh release create "$T" --draft --target "$GITHUB_SHA" --title "YourperDock ${{ steps.v.outputs.version }}" --notes-file RELEASE_NOTES.md dist/YourperDock-mac-arm64.zip dist/YourperDock-mac-arm64.dmg; fi
-          gh release edit "$T" --draft=false --latest
       - name: Updater contract (what installed copies read)
         if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }
