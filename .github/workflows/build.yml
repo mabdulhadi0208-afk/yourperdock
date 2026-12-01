@@ -18,30 +18,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
+        with:
+          node-version: 20
+          cache: npm
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb zip unzip >/dev/null
       - run: npm ci --no-audit --no-fund
       - name: npm test (unit, Apple's Dock restore, updater stalls, smoke and self test, dock feel, 1.1 gestures and helper, lag, flow, What's new)
         run: npm test
 
+  # mac builds and runs its own gates while test runs; publish waits for both, so a failing test still blocks the release.
   mac:
-    runs-on: macos-latest
-    needs: test
+    # GitHub's Apple Silicon runners are often short: with the repository variable USE_SELF_HOSTED=true the job runs on
+    # the owner's own Mac (labels self-hosted, macOS, ARM64, lumen-builder); otherwise on GitHub's macos-latest.
+    runs-on: ${{ vars.USE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","macOS","ARM64","lumen-builder"]') || 'macos-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
+        with:
+          node-version: 20
+          cache: npm
       - uses: actions/cache@v4
         with:
           path: |
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - run: npm ci --no-audit --no-fund
+      - name: Compiler version (part of the native build cache key)
+        id: swift
+        run: echo "hash=$(xcrun swiftc --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Native build cache (same sources, same compiler, same Node-API headers)
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: native/bin
+          key: native-${{ runner.os }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('native/*.swift', 'native/*.mm', 'native/build.sh', 'package-lock.json') }}
       - name: Build the native helper and window add-on (universal; a compile failure fails the release)
+        env:
+          NATIVE_CACHED: ${{ steps.native.outputs.cache-hit }}
         run: |
           xcrun swiftc --version
-          bash native/build.sh
+          if [ "$NATIVE_CACHED" = true ] && [ -x native/bin/ypd-dock ] && [ -f native/bin/ypd-dockwin.node ]; then
+            echo "native/bin restored from the cache (built from these exact sources by this compiler)"
+            for f in native/bin/ypd-dock native/bin/ypd-dockwin.node; do lipo -info "$f"; lipo -info "$f" | grep -q arm64 && lipo -info "$f" | grep -q x86_64 || { echo "::error::$f is not universal"; exit 1; }; done
+          else
+            bash native/build.sh
+          fi
           native/bin/ypd-dock --selftest | tee helper-selftest.json
           grep -q '"ok":true' helper-selftest.json || { echo "::error::ypd-dock selftest failed"; exit 1; }
           node -e "const a=require('./native/bin/ypd-dockwin.node'); if (typeof a.makeDock!=='function' || a.makeDock(Buffer.alloc(2))!==false) process.exit(1); if (typeof a.catchesPointer!=='function' || a.catchesPointer(Buffer.alloc(2))!==null) process.exit(2); console.log('dock add-on loads, refuses a bad handle, and has catchesPointer')"
@@ -103,6 +126,7 @@ jobs:
         run: |
           if [ -n "$P12_BASE64" ]; then
             echo "$P12_BASE64" | base64 --decode > cert.p12
+            security delete-keychain build.keychain 2>/dev/null || true
             security create-keychain -p temp build.keychain
             security default-keychain -s build.keychain
             security unlock-keychain -p temp build.keychain
@@ -149,11 +173,11 @@ jobs:
           rm -rf /Applications/YourperDock.app "$L"; ditto "$APP" /Applications/YourperDock.app
           mkdir -p "$S"; echo '{"introSeen":true,"whatsNewSeen":"'$V'","hideMacDock":true,"macDockConfirmed":true,"widgets":{"clock":true,"battery":true,"volume":true,"media":true}}' > "$S/settings.json"
           (YPD_SELFTEST=swap /Applications/YourperDock.app/Contents/MacOS/YourperDock >/dev/null 2>&1 &); sleep 4
-          P1=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P1" ] && echo "launched (pid $P1)" || { echo "::error::did not launch"; cat $L/yourperdock.log; exit 1; }
+          P1=$(pgrep -u "$(id -u)" -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P1" ] && echo "launched (pid $P1)" || { echo "::error::did not launch"; cat $L/yourperdock.log; exit 1; }
           [ "$(defaults read com.apple.dock autohide-delay)" = 1000 ] && echo "Apple's Dock is hidden while YourperDock runs" || { echo "::error::Apple's Dock was not hidden"; cat $L/yourperdock.log; exit 1; }
           sleep 30
           grep -q "launched OK" $L/update.log && echo "the update swap relaunched the app" || { echo "::error::swap did not relaunch"; cat $L/update.log $L/yourperdock.log; exit 1; }
-          P2=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P2" ] && [ "$P2" != "$P1" ] && echo "new process after the update (pid $P2)" || { echo "::error::no new process"; cat $L/update.log $L/yourperdock.log; exit 1; }
+          P2=$(pgrep -u "$(id -u)" -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); [ -n "$P2" ] && [ "$P2" != "$P1" ] && echo "new process after the update (pid $P2)" || { echo "::error::no new process"; cat $L/update.log $L/yourperdock.log; exit 1; }
           sleep 10; kill -0 $P2 && echo "still running 10 s after the update"
           [ "$(grep -c "boot $V" $L/yourperdock.log)" -ge 2 ] && echo "booted twice, version $V" || { echo "::error::expected two boots"; cat $L/yourperdock.log; exit 1; }
           grep -E "UNCAUGHT|UNHANDLED" $L/yourperdock.log && { echo "::error::errors in the log"; exit 1; } || echo "no errors in the log"
@@ -165,11 +189,38 @@ jobs:
           [ "$AFTER" = "$BEFORE" ] && echo "Apple's Dock restored after a kill -9" || { echo "::error::Apple's Dock stayed hidden after a kill ($AFTER, was $BEFORE)"; cat $L/yourperdock.log; exit 1; }
           # 4. a normal quit stays quit, and restores too
           (/Applications/YourperDock.app/Contents/MacOS/YourperDock >/dev/null 2>&1 &); sleep 6
-          P3=$(pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); kill -TERM $P3; sleep 5
-          pgrep -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" >/dev/null && { echo "::error::came back after a normal quit"; exit 1; } || echo "a normal quit stays quit"
+          P3=$(pgrep -u "$(id -u)" -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" | head -1); kill -TERM $P3; sleep 5
+          pgrep -u "$(id -u)" -f "/Applications/YourperDock.app/Contents/MacOS/YourperDock" >/dev/null && { echo "::error::came back after a normal quit"; exit 1; } || echo "a normal quit stays quit"
           [ "$(defaults read com.apple.dock autohide-delay 2>/dev/null || echo unset)" = "$BEFORE" ] && echo "Apple's Dock restored after a normal quit" || { echo "::error::not restored after quit"; exit 1; }
           echo "----- yourperdock.log"; cat $L/yourperdock.log; echo "----- update.log"; cat $L/update.log
           for f in dist/YourperDock-mac-arm64.dmg dist/YourperDock-mac-arm64.zip; do s=$(stat -f%z "$f"); [ "$s" -gt 50000000 ] && echo "$f $s bytes" || { echo "::error::$f too small ($s)"; exit 1; }; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            dist/YourperDock-mac-arm64.zip
+            dist/YourperDock-mac-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - name: Put the Mac's own keychain back (self-hosted runner only)
+        if: always() && runner.environment == 'self-hosted'
+        run: |
+          security delete-keychain build.keychain 2>/dev/null || true
+          security list-keychains -d user -s login.keychain
+          security default-keychain -s login.keychain
+          rm -f cert.p12
+
+  publish:
+    # only when both the Linux tests and the mac build with its release gate passed
+    needs: [test, mac]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: dist
       - id: v
         run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
       - name: Publish the release
